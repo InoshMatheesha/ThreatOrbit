@@ -1,13 +1,7 @@
 import type { BatchDoc } from '../models/Batch.js';
 import type { ItemView } from './resultViews.js';
 
-const CSV_COLUMNS = [
-  'indicator',
-  'Virus total count',
-  'total_engines',
-  'abuse_confidence',
-  'sophos detection',
-] as const;
+const CSV_COLUMNS = ['indicator', 'Virus total count', 'total_engines', 'abuse_confidence', 'abuse domain', 'sophos detection'] as const;
 
 /**
  * Quote a CSV cell and neutralise spreadsheet formula injection: values starting
@@ -30,6 +24,8 @@ export function toCsv(_batch: BatchDoc, items: ItemView[]): string {
       csvCell(vt?.detections?.malicious ?? ''),
       csvCell(vt?.detections?.total ?? ''),
       csvCell(abuse?.abuseConfidence ?? ''),
+      // The domain AbuseIPDB associates with the IP (its owner's domain), when it has one.
+      csvCell(abuse?.metrics?.domain ?? ''),
       csvCell(sophos),
     ];
     rows.push(row.join(','));
