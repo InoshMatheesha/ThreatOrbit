@@ -27,7 +27,7 @@ function adapters() {
   );
   const ab = fakeAdapter('abuseipdb', ['ipv4'], async ({ value }) => {
     if (value === '1.1.1.1') throw new ProviderError('timeout', 'AbuseIPDB did not respond within 15s');
-    return finding({ abuseConfidence: 0, metrics: { totalReports: 0 } });
+    return finding({ abuseConfidence: 0, metrics: { totalReports: 0, domain: value === '45.33.32.156' ? 'linode.com' : '' } });
   });
   return [vt, ab];
 }
@@ -134,11 +134,16 @@ describe('enrichment API', () => {
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
     expect(csv.headers['content-disposition']).toMatch(/attachment; filename="threatorbit-[0-9a-f]{8}-.*\.csv"/);
-    const lines = csv.text.replace(/^\uFEFF/, '').trim().split('\r\n');
-    expect(lines[0]).toBe('indicator,Virus total count,total_engines,abuse_confidence,sophos detection');
+    const lines = csv.text
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .split('\r\n');
+    expect(lines[0]).toBe('indicator,Virus total count,total_engines,abuse_confidence,abuse domain,sophos detection');
     expect(lines).toHaveLength(3);
     const ipRow = lines.find((l) => l.startsWith('45.33.32.156'));
-    expect(ipRow).toBe('45.33.32.156,9,90,0,');
+    expect(ipRow).toBe('45.33.32.156,9,90,0,linode.com,');
+    // Domains have no AbuseIPDB lookup, so their abuse columns stay empty.
+    expect(lines.find((l) => l.startsWith('example.com'))).toBe('example.com,0,90,,,');
 
     const json = await agent.get(`/api/exports/${id}?format=json`);
     const body = JSON.parse(json.text);
