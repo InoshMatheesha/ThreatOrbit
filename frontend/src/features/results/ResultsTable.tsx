@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertIcon, SearchIcon } from '../../components/icons';
-import { Empty, ErrorBanner, Pager, PROVIDER_SHORT, ResultChip, RiskBadge, Spinner } from '../../components/ui';
+import { Empty, ErrorBanner, Pager, PROVIDER_SHORT, ResultChip, RiskBadge, SophosChip, Spinner } from '../../components/ui';
 import {
   api,
   TYPE_LABELS,
@@ -93,6 +93,8 @@ export function ResultsTable({ batch, version, selected, onSelect }: Props) {
   const viewKey = `${query.risk ?? ''}|${query.type ?? ''}|${query.provider ?? ''}|${query.status ?? ''}|${query.disagreement ?? ''}|${query.q ?? ''}|${query.sort}|${query.order}|${query.page}`;
   const stagger = (i: number) => ({ animationDelay: `${Math.min(i, 14) * 22}ms` });
   const columns = batch.providers.filter((p) => p.state === 'ready');
+  // Sophos is read from VirusTotal's engine list, so the column only exists when VirusTotal ran.
+  const showSophos = columns.some((p) => p.id === 'virustotal');
   const counts = batch.summary?.risk;
   const page = query.page ?? 1;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -244,6 +246,12 @@ export function ResultsTable({ batch, version, selected, onSelect }: Props) {
                 ) : (
                   <span className="chip bg-unknown-soft text-unknown">Kept local, not sent</span>
                 )}
+                {item.lookupEligible && showSophos && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                    Sophos
+                    <SophosChip result={item.results.virustotal} />
+                  </span>
+                )}
               </div>
             </button>
           </li>
@@ -265,6 +273,11 @@ export function ResultsTable({ batch, version, selected, onSelect }: Props) {
                     {PROVIDER_SHORT[p.id]}
                   </th>
                 ))}
+                {showSophos && (
+                  <th className="th whitespace-nowrap" title="The Sophos engine's verdict, read from VirusTotal">
+                    Sophos
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody key={viewKey} className="divide-y divide-line">
@@ -300,6 +313,15 @@ export function ResultsTable({ batch, version, selected, onSelect }: Props) {
                       )}
                     </td>
                   ))}
+                  {showSophos && (
+                    <td className="td whitespace-nowrap">
+                      {item.lookupEligible ? (
+                        <SophosChip result={item.results.virustotal} />
+                      ) : (
+                        <span className="text-[11px] text-muted/70">local</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

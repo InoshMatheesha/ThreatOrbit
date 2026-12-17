@@ -86,9 +86,15 @@ export const RESULT_FIELDS = {
   },
 } as const;
 
-/** Only the pulse count is rendered in a table cell; the rest of OTX's metrics are detail-view only. */
+/**
+ * Only OTX's pulse count and VirusTotal's Sophos verdict are rendered in table cells;
+ * every other metric is detail-view only.
+ */
 function listMetrics(metrics: ResultView['metrics']) {
-  return typeof metrics?.pulses === 'number' ? { pulses: metrics.pulses } : undefined;
+  const out: Record<string, string | number> = {};
+  if (typeof metrics?.pulses === 'number') out.pulses = metrics.pulses;
+  if (typeof metrics?.sophos === 'string') out.sophos = metrics.sophos;
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -96,7 +102,7 @@ function listMetrics(metrics: ResultView['metrics']) {
  *
  * Drops everything only the detail view renders: the per-provider risk sentences and
  * signals, the original spellings, engine tags, references and the metrics other than the
- * pulse count. Those are all sent in full by `GET /batches/:id/items/:index`, which the
+ * pulse count and the Sophos verdict. Those are all sent in full by `GET /batches/:id/items/:index`, which the
  * detail view requests when a row is opened, so nothing becomes unreachable. Filtering,
  * sorting and the risk summary all run over the complete views before this trim, so the
  * search box still matches on summaries and tags.

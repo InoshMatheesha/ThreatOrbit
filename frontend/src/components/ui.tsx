@@ -340,6 +340,46 @@ export function ResultChip({ result }: { result?: ResultView }) {
   );
 }
 
+/**
+ * The Sophos engine's call, read from a VirusTotal result. VirusTotal only reports Sophos for
+ * results it rates malicious, so anything it does not rate malicious reads as Clean.
+ */
+export function SophosChip({ result }: { result?: ResultView }) {
+  if (!result) return <span className="text-[11px] text-muted/70">n/a</span>;
+  if (result.status === 'queued' || result.status === 'running') return <span className="text-[11px] text-muted">…</span>;
+  if (result.status !== 'completed') return <span className="text-[11px] text-muted/70">-</span>;
+  if (result.outcome === 'not_found')
+    return (
+      <span className="chip bg-raised text-muted" title="VirusTotal has no record of this indicator">
+        No record
+      </span>
+    );
+  const sophos = typeof result.metrics?.sophos === 'string' ? result.metrics.sophos : null;
+  if (sophos?.startsWith('Detected'))
+    return (
+      <span className="chip bg-high-soft text-high" title={`Sophos: ${sophos}`}>
+        Detected
+      </span>
+    );
+  if (sophos === 'Not detected')
+    return (
+      <span className="chip bg-medium-soft text-medium" title="VirusTotal rates this malicious, but the Sophos engine did not detect it">
+        Not detected
+      </span>
+    );
+  if (sophos || result.verdict === 'malicious')
+    return (
+      <span className="chip bg-unknown-soft text-unknown" title={sophos ?? 'No Sophos result was recorded for this lookup'}>
+        No result
+      </span>
+    );
+  return (
+    <span className="chip bg-low-soft text-low" title="VirusTotal does not rate this malicious">
+      Clean
+    </span>
+  );
+}
+
 /* ---------- Batch status & progress ---------- */
 
 const STATUS_STYLES: Record<BatchStatus, string> = {

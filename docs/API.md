@@ -385,7 +385,7 @@ The models the current key can use: `[{ "id": "gemini-2.5-flash", "name": "Gemin
 
 Downloads the batch as an attachment. Every export is recorded in the audit log.
 
-- **CSV:** one row per indicator with the columns `indicator`, `Virus total count` (VirusTotal engines flagging it malicious), `total_engines`, `abuse_confidence` (AbuseIPDB score) and `sophos detection` (the Sophos engine's verdict, for results VirusTotal rates malicious). Cells are empty where a provider has no result. Cells are protected against formula injection, and the file has a UTF-8 BOM so Excel opens it correctly. The JSON export holds the full detail.
+- **CSV:** one row per indicator with the columns `indicator`, `Virus total count` (VirusTotal engines flagging it malicious), `total_engines`, `abuse_confidence` (AbuseIPDB score), `abuse domain` (the domain AbuseIPDB associates with the IP), `sophos detection` (the Sophos engine's verdict, for results VirusTotal rates malicious) and `otx_pulses` (the number of AlienVault OTX pulses referencing the indicator, `0` when OTX has no record). Cells are empty where a provider has no result. Cells are protected against formula injection, and the file has a UTF-8 BOM so Excel opens it correctly. The JSON export holds the full detail.
 - **JSON:** the batch metadata plus every indicator with its risk and provider results.
 
 ### `GET /api/audit?limit=100` *(admin)*

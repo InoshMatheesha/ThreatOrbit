@@ -138,12 +138,13 @@ describe('enrichment API', () => {
       .replace(/^\uFEFF/, '')
       .trim()
       .split('\r\n');
-    expect(lines[0]).toBe('indicator,Virus total count,total_engines,abuse_confidence,abuse domain,sophos detection');
+    expect(lines[0]).toBe('indicator,Virus total count,total_engines,abuse_confidence,abuse domain,sophos detection,otx_pulses');
     expect(lines).toHaveLength(3);
     const ipRow = lines.find((l) => l.startsWith('45.33.32.156'));
-    expect(ipRow).toBe('45.33.32.156,9,90,0,linode.com,');
+    // OTX is not in this harness, so otx_pulses stays empty.
+    expect(ipRow).toBe('45.33.32.156,9,90,0,linode.com,,');
     // Domains have no AbuseIPDB lookup, so their abuse columns stay empty.
-    expect(lines.find((l) => l.startsWith('example.com'))).toBe('example.com,0,90,,,');
+    expect(lines.find((l) => l.startsWith('example.com'))).toBe('example.com,0,90,,,,');
 
     const json = await agent.get(`/api/exports/${id}?format=json`);
     const body = JSON.parse(json.text);
