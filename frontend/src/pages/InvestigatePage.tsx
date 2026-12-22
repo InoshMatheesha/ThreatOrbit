@@ -11,7 +11,7 @@ import type { ParseMode } from '../lib/api';
 const STEPS = [
   ['1', 'Paste or upload', 'Any mix of IPs, domains, links and file hashes. Messy or defanged is fine.'],
   ['2', 'Check the preview', 'See what was understood. Nothing leaves this page yet.'],
-  ['3', 'Enrich', 'Tick the sources to ask: all of them, or only VirusTotal or AbuseIPDB. Add Reanalysis for a fresh VirusTotal scan.'],
+  ['3', 'Enrich', 'Select the sources and start. Reanalysis runs a new VirusTotal scan.'],
 ];
 
 export function InvestigatePage() {

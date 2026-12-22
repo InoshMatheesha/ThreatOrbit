@@ -58,7 +58,7 @@ export function PreviewSummary({ result, onEnrich }: Props) {
       <div className="card flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-3xl">
           <Notice tone="warn">
-            <strong>Before enriching:</strong> eligible indicators are sent to the outside services you tick (VirusTotal, AbuseIPDB,
+            <strong>Before enriching:</strong> eligible indicators are sent to the outside services you select (VirusTotal, AbuseIPDB,
             AlienVault OTX, URLhaus). Do not submit anything sensitive, such as internal hostnames or customer data inside URLs. Private IPs
             and internal domains are never sent to them.
           </Notice>

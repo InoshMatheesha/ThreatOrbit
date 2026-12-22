@@ -101,11 +101,11 @@ export function EnrichDialog({ input, mode, preview, onClose }: Props) {
     providers === null || noProviders
       ? null
       : chosen.length === 0
-        ? 'Tick at least one source'
+        ? 'Select at least one source'
         : covered === 0
-          ? 'The ticked sources cannot check these indicators'
+          ? 'The selected sources do not support these indicators'
           : !acknowledged
-            ? 'Tick the confirmation box to start'
+            ? 'Accept data sharing to start'
             : null;
   const canSubmit = providers !== null && !noProviders && !submitting && !missing;
 
@@ -151,7 +151,7 @@ export function EnrichDialog({ input, mode, preview, onClose }: Props) {
       {providers && !noProviders && (
         <>
           <div>
-            <div className="eyebrow mb-2">Which sources should check these?</div>
+            <div className="eyebrow mb-2">Sources</div>
             <div className="mb-2.5 flex flex-wrap gap-2" role="group" aria-label="Quick choice of sources">
               <Choice active={allChosen} onClick={() => choose(ready.map((p) => p.id))}>
                 All sources
@@ -238,12 +238,11 @@ export function EnrichDialog({ input, mode, preview, onClose }: Props) {
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] font-semibold">
                   <RefreshIcon size={16} className={canReanalyse ? 'text-brand' : 'text-muted'} />
                   Include Reanalysis
-                  {canReanalyse && <span className="chip bg-brand text-white">{reanalysisOn ? 'On' : "Don't miss this"}</span>}
                 </span>
                 <span className="mt-0.5 block text-muted">
                   {canReanalyse
-                    ? `${reanalysisProvider.name}'s saved result can be old. This asks for a fresh scan. Slower, about 3x the requests.`
-                    : `Tick ${reanalysisProvider.name} above to use this.`}
+                    ? `Runs a new ${reanalysisProvider.name} scan instead of using the saved result. Slower, uses about 3x the requests.`
+                    : `Requires ${reanalysisProvider.name}.`}
                 </span>
               </span>
             </label>
@@ -275,13 +274,12 @@ export function EnrichDialog({ input, mode, preview, onClose }: Props) {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] font-semibold">
                 <ShieldCheckIcon size={16} className={acknowledged ? 'text-low' : 'text-medium'} />
-                Confirm to enrich
-                {!acknowledged && <span className="chip bg-medium text-surface">Required</span>}
+                Data sharing
               </span>
               <span className="mt-0.5 block">
-                {covered === 1 ? 'This indicator' : `These ${covered || eligible.length} indicators`} can be sent to{' '}
-                {chosen.length ? nameList(chosen.map((p) => p.name)) : 'the ticked sources'}, and{' '}
-                {covered === 1 ? 'it is not confidential' : 'none are confidential'}.
+                I agree to send {covered === 1 ? 'this indicator' : `these ${covered || eligible.length} indicators`} to{' '}
+                {chosen.length ? nameList(chosen.map((p) => p.name)) : 'the selected sources'}.{' '}
+                {covered === 1 ? 'It is not confidential' : 'None are confidential'}.
               </span>
             </span>
           </label>
