@@ -191,7 +191,7 @@ export function ProvidersPage() {
         title="Threat intelligence sources"
         hint={
           providers
-            ? `${providers.filter((p) => p.state === 'ready').length} of ${providers.length} ready. These are asked about every indicator.`
+            ? `${providers.filter((p) => p.state === 'ready').length} of ${providers.length} ready. You choose which of these to ask when you start a batch.`
             : 'Loading…'
         }
       >

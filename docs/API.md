@@ -28,9 +28,10 @@ Successful responses wrap their payload in `data` (lists also include `meta`). E
 | `FORBIDDEN` | 403 | Signed in but not allowed: the role is too low, it is not your batch, or the request came from another site. |
 | `CONFLICT` | 409 | Duplicate email, the change would leave no active admin, a provider key that is already stored, or a change to a key that comes from the server environment. |
 | `ACCOUNT_LOCKED` | 429 | Five failed sign-ins: the account is locked for 15 minutes. |
-| `NOTHING_TO_ENRICH` | 400 | The input has no provider-eligible indicators. |
+| `NOTHING_TO_ENRICH` | 400 | The input has no provider-eligible indicators, or the chosen sources support none of them. |
 | `NOT_FOUND` | 404 | Unknown route, batch, item or lookup. |
 | `NO_PROVIDERS_CONFIGURED` | 409 | No provider has a usable API key (environment variable or one added on the Sources page). |
+| `PROVIDER_NOT_READY` | 409 | A source chosen in `providers` has no usable API key or is disabled. |
 | `BATCH_NOT_ACTIVE` | 409 | Cancel/retry on a batch that is finished or cancelled. |
 | `NOT_RETRYABLE` / `NOTHING_TO_RETRY` | 409 | The lookup is not failed, or failed in a way retrying cannot fix. |
 | `PAYLOAD_TOO_LARGE` / `FILE_TOO_LARGE` / `TOO_MANY_LINES` | 413 | Input over `MAX_UPLOAD_BYTES` / `MAX_INPUT_LINES`. |
@@ -150,9 +151,11 @@ Creates a batch and queues its lookups. The input is the same as for preview (JS
 | `acknowledgeThirdPartySharing` | boolean | Required, and must be `true`. |
 | `label` | string, up to 120 characters | Optional name. |
 | `includeReanalysis` | boolean | Optional, default `false`. Asks VirusTotal to rescan each indicator and returns the fresh analysis (see below). |
+| `providers` | array of `virustotal`, `abuseipdb`, `otx`, `urlhaus` | Optional: ask only these sources. Every ready source when omitted. In multipart forms, a comma-separated string. |
 
 How the batch is built:
 
+- **Sources:** a ready source left out of `providers` is listed in the batch with the state `skipped`. Choosing one that has no key or is disabled returns `409 PROVIDER_NOT_READY`, and choosing only sources that support none of the indicators returns `400 NOTHING_TO_ENRICH`.
 - **Re-parsing:** the server parses the input again itself and never trusts the client.
 - **Exclusions:** private and internal indicators are recorded but not looked up.
 - **Cache:** fresh cached results are copied instead of calling providers again (except VirusTotal when `includeReanalysis` is set).

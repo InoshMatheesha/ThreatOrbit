@@ -5,7 +5,7 @@ import { BatchExplainer } from '../features/ai/BatchExplainer';
 import { useBatchLive } from '../features/batches/useBatchLive';
 import { DetailPanel } from '../features/results/DetailPanel';
 import { ResultsTable } from '../features/results/ResultsTable';
-import { api, type Batch } from '../lib/api';
+import { api, notUsedReason, type Batch } from '../lib/api';
 import { useUser } from '../lib/auth';
 import { dateTime, duration, relativeTime, shortId } from '../lib/format';
 import { Link, navigate } from '../lib/router';
@@ -55,7 +55,7 @@ function ProviderProgressPanel({ batch }: { batch: Batch }) {
             Not used:{' '}
             {batch.providers
               .filter((p) => p.state !== 'ready')
-              .map((p) => `${p.name} (${p.state})`)
+              .map((p) => `${p.name} (${notUsedReason(p.state)})`)
               .join(', ')}
           </p>
         )}

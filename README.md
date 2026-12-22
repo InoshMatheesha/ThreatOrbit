@@ -52,6 +52,7 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 
 ### Enrichment
 
+- Choose which sources to ask for each batch: all of them, or any selection such as only VirusTotal or only AbuseIPDB.
 - Read-only lookups. Nothing is uploaded or submitted for analysis.
 - Each provider has its own rate limit, concurrency, timeout, exponential back-off, `Retry-After` handling and a persistent daily quota guard.
 - Fresh results are cached (24 hours by default) and reused across batches.

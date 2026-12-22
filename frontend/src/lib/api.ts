@@ -123,10 +123,14 @@ export type RiskLevel = 'high' | 'medium' | 'low' | 'unknown';
 export type BatchStatus = 'queued' | 'running' | 'cancelling' | 'completed' | 'completed_with_errors' | 'cancelled';
 export type Verdict = 'malicious' | 'suspicious' | 'no_detections' | 'benign' | 'unknown';
 
+/** Why a source was not used in a batch, for people. */
+export const notUsedReason = (state: ProviderSnapshot['state']) => (state === 'skipped' ? 'not selected' : state);
+
 export interface ProviderSnapshot {
   id: ProviderId;
   name: string;
-  state: 'ready' | 'unconfigured' | 'disabled';
+  /** `skipped`: ready, but not chosen for this batch. */
+  state: 'ready' | 'unconfigured' | 'disabled' | 'skipped';
   supports: IndicatorType[];
   requestsPerMinute: number;
 }
@@ -373,6 +377,8 @@ export interface CreateBatchInput {
   acknowledgeThirdPartySharing: boolean;
   /** Ask VirusTotal to rescan each indicator and wait for the fresh result. */
   includeReanalysis?: boolean;
+  /** Sources to ask; every ready one when omitted. */
+  providers?: ProviderId[];
 }
 
 export async function createBatch(input: CreateBatchInput): Promise<Batch> {
@@ -381,6 +387,7 @@ export async function createBatch(input: CreateBatchInput): Promise<Batch> {
     acknowledgeThirdPartySharing: input.acknowledgeThirdPartySharing,
     ...(input.label ? { label: input.label } : {}),
     ...(input.includeReanalysis ? { includeReanalysis: true } : {}),
+    ...(input.providers ? { providers: input.providers } : {}),
   };
   if (input.input.kind === 'text') return send('POST', '/api/batches', { text: input.input.text, ...fields });
   const form = new FormData();

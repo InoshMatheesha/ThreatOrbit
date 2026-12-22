@@ -50,6 +50,8 @@ export interface CreateBatchOptions {
   label?: string;
   source: BatchDoc['source'];
   includeReanalysis?: boolean;
+  /** Ask only these providers. Every ready one when omitted. */
+  providers?: ProviderId[];
 }
 
 export interface EnrichmentDeps {
@@ -138,11 +140,11 @@ export class EnrichmentService {
 
   // ---------------------------------------------------------------- batches
 
-  snapshotProviders(): ProviderSnapshot[] {
+  snapshotProviders(chosen?: ReadonlySet<ProviderId>): ProviderSnapshot[] {
     return this.deps.registry.all().map((r) => ({
       id: r.adapter.id,
       name: r.adapter.name,
-      state: r.state,
+      state: r.state === 'ready' && chosen && !chosen.has(r.adapter.id) ? ('skipped' as const) : r.state,
       supports: [...r.adapter.supports],
       requestsPerMinute: r.limits.requestsPerMinute,
     }));
@@ -151,13 +153,19 @@ export class EnrichmentService {
   async createBatch(parsed: ParseResult, opts: CreateBatchOptions): Promise<BatchDoc> {
     const { config, registry, queue, logger } = this.deps;
     await this.refreshProviders();
-    const providers = registry.ready();
-    if (providers.length === 0) {
+    const ready = registry.ready();
+    if (ready.length === 0) {
       throw new ApiError(
         409,
         'NO_PROVIDERS_CONFIGURED',
         'No threat intel provider is configured. An administrator can add API keys on the Sources page.',
       );
+    }
+    const chosen = opts.providers ? new Set(opts.providers) : undefined;
+    const providers = chosen ? ready.filter((r) => chosen.has(r.adapter.id)) : ready;
+    if (chosen && providers.length < chosen.size) {
+      const missing = [...chosen].filter((id) => !providers.some((r) => r.adapter.id === id));
+      throw new ApiError(409, 'PROVIDER_NOT_READY', `Not available right now: ${missing.join(', ')}. Choose other sources and try again.`);
     }
 
     const items: BatchItem[] = parsed.indicators.map((ind, index) => ({
@@ -181,6 +189,10 @@ export class EnrichmentService {
         `${eligible.length} indicators exceed the batch limit of ${config.limits.maxBatchSize}. Split the input into smaller batches.`,
         { eligible: eligible.length, maxBatchSize: config.limits.maxBatchSize },
       );
+    }
+
+    if (chosen && !eligible.some((i) => providers.some((r) => r.adapter.supports.includes(i.type)))) {
+      throw new ApiError(400, 'NOTHING_TO_ENRICH', 'The chosen sources do not support any of these indicators');
     }
 
     const batchId = randomUUID();
@@ -239,7 +251,7 @@ export class EnrichmentService {
       ...(opts.label ? { label: opts.label } : {}),
       status: 'queued',
       mode: parsed.mode,
-      includeReanalysis: Boolean(opts.includeReanalysis),
+      includeReanalysis: Boolean(opts.includeReanalysis && providers.some((r) => r.adapter.reanalyse)),
       source: opts.source,
       createdBy: { id: opts.actor.id, email: opts.actor.email, name: opts.actor.name },
       totals: {
@@ -250,7 +262,7 @@ export class EnrichmentService {
         duplicates: parsed.stats.duplicates,
       },
       counters: { total: docs.length, queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0, cached: 0 },
-      providers: this.snapshotProviders(),
+      providers: this.snapshotProviders(chosen),
       items,
     });
 

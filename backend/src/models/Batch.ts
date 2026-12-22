@@ -21,7 +21,8 @@ export interface BatchItem {
 export interface ProviderSnapshot {
   id: ProviderId;
   name: string;
-  state: ProviderState;
+  /** `skipped`: ready, but not chosen for this batch. */
+  state: ProviderState | 'skipped';
   supports: IndicatorType[];
   requestsPerMinute: number;
 }

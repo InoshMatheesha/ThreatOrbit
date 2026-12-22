@@ -11,7 +11,7 @@ import {
   Spinner,
   VERDICT_LABELS,
 } from '../../components/ui';
-import { api, TYPE_LABELS, type ItemView, type ProviderSnapshot, type ResultView } from '../../lib/api';
+import { api, notUsedReason, TYPE_LABELS, type ItemView, type ProviderSnapshot, type ResultView } from '../../lib/api';
 import { dateTime, relativeTime } from '../../lib/format';
 import { ItemExplainer } from '../ai/ItemExplainer';
 
@@ -99,7 +99,7 @@ function ProviderCard({
     return (
       <div className="rounded-xl border border-dashed border-line-strong px-4 py-3 text-[13px] text-muted">
         <span className="font-semibold text-ink">{provider.name}</span>:{' '}
-        {provider.state !== 'ready' ? `not used (${provider.state})` : 'does not support this indicator type'}
+        {provider.state !== 'ready' ? `not used (${notUsedReason(provider.state)})` : 'does not support this indicator type'}
       </div>
     );
   }

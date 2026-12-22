@@ -103,6 +103,45 @@ describe('enrichment API', () => {
     await h.service.stop();
   });
 
+  it('asks only the chosen sources', async () => {
+    const [vt, ab] = adapters();
+    const h = await enrichmentHarness([vt!, ab!]);
+    const { agent } = await signedInAgent(h.app);
+    const { id } = await createBatch(agent, '8.8.8.8\nexample.com', { providers: ['abuseipdb'], includeReanalysis: true });
+    await h.queue.idle();
+    expect(vt!.calls).toEqual([]);
+    expect(ab!.calls).toEqual(['8.8.8.8']);
+
+    const batch = (await agent.get(`/api/batches/${id}`)).body.data;
+    expect(batch.counters.total).toBe(1);
+    // Reanalysis is a VirusTotal feature, so it does not apply here.
+    expect(batch.includeReanalysis).toBe(false);
+    expect(batch.providers.map((p: { id: string; state: string }) => [p.id, p.state])).toEqual([
+      ['virustotal', 'skipped'],
+      ['abuseipdb', 'ready'],
+    ]);
+
+    const upload = await agent
+      .post('/api/batches')
+      .field('acknowledgeThirdPartySharing', 'true')
+      .field('providers', 'virustotal,abuseipdb')
+      .attach('file', Buffer.from('ioc\n9.9.9.9\n'), { filename: 'iocs.csv', contentType: 'text/csv' });
+    expect(upload.status).toBe(201);
+    expect(upload.body.data.counters.total).toBe(2);
+    await h.queue.idle();
+
+    const send = (text: string, providers: unknown) =>
+      agent.post('/api/batches').send({ text, providers, acknowledgeThirdPartySharing: true });
+    expect((await send('8.8.8.8', [])).status).toBe(400);
+    expect((await send('8.8.8.8', ['nope'])).status).toBe(400);
+    // AbuseIPDB only knows IPs.
+    expect((await send('example.com', ['abuseipdb'])).body.error.code).toBe('NOTHING_TO_ENRICH');
+    // OTX is not set up in this harness.
+    const notReady = await send('8.8.8.8', ['virustotal', 'otx']);
+    expect([notReady.status, notReady.body.error.code]).toEqual([409, 'PROVIDER_NOT_READY']);
+    await h.service.stop();
+  });
+
   it('retries a failed lookup through the API', async () => {
     const h = await enrichmentHarness(adapters(), { LOOKUP_MAX_ATTEMPTS: '1' });
     const { agent } = await signedInAgent(h.app, 'admin');
