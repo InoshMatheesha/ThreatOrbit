@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckIcon, CopyIcon, ExternalIcon, RefreshIcon, XIcon } from '../../components/icons';
+import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalIcon, RefreshIcon, XIcon } from '../../components/icons';
 import {
   ERROR_LABELS,
   ErrorBanner,
@@ -41,6 +41,15 @@ function SafeLink({ href, children }: { href: string; children: React.ReactNode 
 }
 
 const METRIC_LABELS: Record<string, string> = {
+  attackTypes: 'Reported for',
+  malwareType: 'Malware type',
+  malwareNames: 'Malware names',
+  detectedAs: 'Detected as',
+  communityVotes: 'Community votes',
+  signer: 'Signed by',
+  signatureStatus: 'Signature',
+  firstSubmitted: 'First submitted',
+  timesSubmitted: 'Times submitted',
   reanalysis: 'Reanalysis',
   reputation: 'Reputation',
   lastAnalysis: 'Last analysis',
@@ -198,6 +207,28 @@ function ProviderCard({
             ))}
           </ul>
         )}
+        {result.evidence && result.evidence.length > 0 && (
+          <details className="group rounded-lg border border-line">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 font-medium [&::-webkit-details-marker]:hidden">
+              Full findings
+              <ChevronDownIcon size={15} className="text-muted transition group-open:rotate-180" />
+            </summary>
+            <div className="space-y-4 px-3 pt-1 pb-3">
+              {result.evidence.map((s) => (
+                <div key={s.title}>
+                  <div className="mb-1 text-[12px] text-muted">{s.title}</div>
+                  <ul className="space-y-1">
+                    {s.items.map((i) => (
+                      <li key={i} className="break-words">
+                        {i}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         {result.permalink && (
           <div>
             <SafeLink href={result.permalink}>
@@ -241,6 +272,7 @@ export function DetailPanel({ batchId, index, version, canRetry, onClose, onChan
   const [providers, setProviders] = useState<ProviderSnapshot[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -256,7 +288,7 @@ export function DetailPanel({ batchId, index, version, canRetry, onClose, onChan
     return () => {
       cancelled = true;
     };
-  }, [batchId, index, version]);
+  }, [batchId, index, version, reload]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -324,7 +356,12 @@ export function DetailPanel({ batchId, index, version, canRetry, onClose, onChan
                 </div>
               </div>
 
-              <ItemExplainer batchId={batchId} index={index} />
+              <ItemExplainer
+                batchId={batchId}
+                index={index}
+                notRead={Object.values(item.results).flatMap((r) => r?.notRead ?? [])}
+                onExplained={() => setReload((n) => n + 1)}
+              />
 
               <div>
                 <div className="eyebrow mb-2">Why this risk level</div>

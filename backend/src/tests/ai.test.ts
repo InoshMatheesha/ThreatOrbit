@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AiExplanation, AuditEvent } from '../models/index.js';
+import { ProviderError } from '../providers/types.js';
 import { AiClientError, type AiClient, type AiRequest } from '../services/aiService.js';
 import { useTestDatabase } from './db.js';
 import { enrichmentHarness, fakeAdapter, finding, signedInAgent } from './helpers.js';
@@ -164,6 +165,86 @@ describe('AI explanations', () => {
     expect(cached.body.data.explanation.headline).toBe('Likely malicious address');
     const missing = await agent.get(`/api/batches/${id}/items/99/explanation`);
     expect(missing.status).toBe(404);
+  });
+
+  it('reads relations and comments once, writes from them, and says what is still missing', async () => {
+    const steps: string[] = [];
+    let limited = true;
+    const adapter = {
+      ...adapters()[0]!,
+      investigation: () => [
+        {
+          id: 'comments',
+          label: 'community comments',
+          run: async () => {
+            steps.push('comments');
+            return [{ title: 'Community comments', items: ['Seen scanning for open SSH ports'] }];
+          },
+        },
+        {
+          id: 'files',
+          label: 'related files',
+          run: async () => {
+            steps.push('files');
+            if (limited) throw new ProviderError('rate_limited', 'slow down', { httpStatus: 429, retryAfterMs: 0 });
+            return [{ title: 'Files that communicate with it', items: ['bot.elf: 40/60 engines malicious'] }];
+          },
+        },
+        {
+          id: 'premium',
+          label: 'premium data',
+          run: async () => {
+            steps.push('premium');
+            throw new ProviderError('auth', 'not in this plan', { httpStatus: 403 });
+          },
+        },
+      ],
+    };
+    const ai = fakeAi({
+      reply: () =>
+        JSON.stringify({
+          headline: 'Reported for scanning',
+          whatIsIt: 'An internet address.',
+          whyItMatters: 'It looks for open doors.',
+          confidence: 'high',
+          nextSteps: ['Block it.'],
+          technical: [
+            { source: 'fake VIRUSTOTAL', explanation: 'Engines flagged it.', facts: ['9 of 90 engines'] },
+            { source: 'Made Up Intel', explanation: 'Invented.', facts: [] },
+          ],
+        }),
+    });
+    const h = await enrichmentHarness([adapter], {}, { client: ai.client });
+    const { agent } = await signedInAgent(h.app, 'analyst');
+    const created = await agent.post('/api/batches').send({ text: BAD_IP, acknowledgeThirdPartySharing: true });
+    await h.queue.idle();
+    const path = `/api/batches/${created.body.data.id}/items/0`;
+    expect(steps).toEqual([]); // never during the batch itself
+
+    const first = await agent.post(`${path}/explanation`).send({});
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    // Real sources only, under their real names.
+    expect(first.body.data.explanation.technical).toEqual([
+      { source: 'Fake virustotal', explanation: 'Engines flagged it.', facts: ['9 of 90 engines'] },
+    ]);
+    expect(ai.requests[0]!.prompt).toContain('Seen scanning for open SSH ports');
+    expect(ai.requests[0]!.prompt).toContain('related files');
+    const item = await agent.get(path);
+    expect(item.body.data.results.virustotal).toMatchObject({ notRead: ['related files'] });
+    expect((await agent.get(`${path}/explanation`)).body.data.stale).toBe(false);
+
+    // A saved copy costs nothing; an update only reads what is still missing.
+    await agent.post(`${path}/explanation`).send({});
+    expect(steps).toEqual(['comments', 'files', 'premium']);
+    limited = false;
+    await agent.post(`${path}/explanation`).send({ refresh: true });
+    expect(steps).toEqual(['comments', 'files', 'premium', 'files']);
+    expect(ai.requests[1]!.prompt).toContain('bot.elf: 40/60 engines malicious');
+    const after = await agent.get(path);
+    expect(after.body.data.results.virustotal.notRead).toBeUndefined();
+    expect(after.body.data.results.virustotal.evidence).toHaveLength(2);
+    const list = await agent.get(`/api/batches/${created.body.data.id}/results`);
+    expect(list.body.data[0].results.virustotal).not.toHaveProperty('evidence');
   });
 
   it('stops at the daily limit but still serves saved explanations', async () => {

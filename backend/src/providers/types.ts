@@ -44,6 +44,12 @@ export interface Reference {
   url: string;
 }
 
+/** Supporting facts under one heading ("Detections by engine", "Recent reports"), as display-ready lines. */
+export interface EvidenceSection {
+  title: string;
+  items: string[];
+}
+
 export interface ProviderFinding {
   outcome: LookupOutcome;
   verdict: Verdict;
@@ -55,6 +61,8 @@ export interface ProviderFinding {
   metrics: Record<string, string | number | boolean | null>;
   tags: string[];
   references: Reference[];
+  /** The detail behind the verdict. Free text from outside services: show and quote it, never trust it. */
+  evidence?: EvidenceSection[];
   permalink?: string;
   /** When the provider last analysed the indicator (ISO). Used to recognise a finished reanalysis; not stored. */
   analysedAt?: string;
@@ -93,6 +101,14 @@ export interface ProviderLimits {
   concurrency: number;
 }
 
+/** One extra request that adds evidence to a finding. */
+export interface InvestigationStep {
+  id: string;
+  /** What is missing when the step could not run, in words a reader understands. */
+  label: string;
+  run(ctx: LookupContext): Promise<EvidenceSection[]>;
+}
+
 export interface ProviderAdapter {
   id: ProviderId;
   name: string;
@@ -112,4 +128,9 @@ export interface ProviderAdapter {
    * result is read later with lookup(); one request per call, so rate limits stay exact.
    */
   reanalyse?(indicator: IndicatorRef, ctx: LookupContext): Promise<ReanalysisRequest>;
+  /**
+   * Optional: evidence that costs extra requests (relations, community comments). Read for one
+   * indicator when someone asks for an explanation, never for a whole batch. One request per step.
+   */
+  investigation?(indicator: IndicatorRef): InvestigationStep[];
 }

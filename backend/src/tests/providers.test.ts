@@ -194,6 +194,99 @@ describe('VirusTotal adapter', () => {
     expect(await lookup('8.8.8.8', 'ipv4')).toMatchObject({ analysedAt: '2023-11-14T22:13:20.000Z' });
   });
 
+  it('keeps the names, engines and sandbox results behind the verdict', async () => {
+    const { lookup, calls } = harness(virusTotal, () =>
+      jsonResponse(200, {
+        data: {
+          id: 'x',
+          attributes: {
+            last_analysis_stats: MAL,
+            last_analysis_results: {
+              Kaspersky: { category: 'malicious', result: 'Trojan.Emotet' },
+              Avast: { category: 'malicious', result: 'Trojan.Emotet' },
+              ClamAV: { category: 'undetected', result: null },
+            },
+            names: ['invoice.exe', 'setup.exe'],
+            popular_threat_classification: {
+              suggested_threat_label: 'trojan.emotet',
+              popular_threat_category: [{ value: 'trojan', count: 30 }],
+              popular_threat_name: [{ value: 'emotet', count: 25 }],
+            },
+            sandbox_verdicts: { Zenbox: { category: 'malicious', malware_names: ['Emotet'], malware_classification: ['TROJAN'] } },
+            crowdsourced_yara_results: [{ rule_name: 'Win_Emotet', description: 'Emotet loader' }],
+            total_votes: { malicious: 4, harmless: 1 },
+          },
+        },
+      }),
+    );
+    const f = await lookup('a'.repeat(64), 'sha256');
+    expect(calls).toHaveLength(1);
+    expect(f.metrics).toMatchObject({
+      threatLabel: 'trojan.emotet',
+      malwareType: 'trojan',
+      malwareNames: 'emotet',
+      detectedAs: 'Trojan.Emotet (2)',
+      communityVotes: '4 malicious, 1 harmless',
+    });
+    expect(f.evidence).toEqual([
+      { title: 'Detections by engine', items: ['Kaspersky: Trojan.Emotet', 'Avast: Trojan.Emotet'] },
+      { title: 'File names seen', items: ['invoice.exe', 'setup.exe'] },
+      { title: 'Sandbox results', items: ['Zenbox: malicious (Emotet, TROJAN)'] },
+      { title: 'Detection rules matched', items: ['Win_Emotet: Emotet loader'] },
+    ]);
+  });
+
+  it('reads relations and community comments, one GET per step', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const http = createProviderHttp({
+      providerName: 'VirusTotal',
+      allowedHosts: virusTotal.allowedHosts,
+      timeoutMs: 1000,
+      fetchImpl: async (url, init) => {
+        calls.push({ url, method: init?.method ?? 'GET' });
+        if (url.includes('/comments'))
+          return jsonResponse(200, { data: [{ attributes: { date: 1_700_000_000, text: 'Mirai\nscanner' } }] });
+        if (url.includes('/communicating_files')) {
+          return jsonResponse(200, {
+            data: [
+              {
+                id: 'h1',
+                attributes: {
+                  meaningful_name: 'bot.elf',
+                  last_analysis_stats: { malicious: 40, undetected: 20 },
+                  popular_threat_classification: { suggested_threat_label: 'trojan.mirai' },
+                },
+              },
+            ],
+          });
+        }
+        if (url.includes('/resolutions')) {
+          return jsonResponse(200, { data: [{ attributes: { host_name: 'bad.example', date: 1_700_000_000 } }] });
+        }
+        if (url.includes('/behaviour_summary')) {
+          return jsonResponse(200, { data: { mitre_attack_techniques: [{ id: 'T1055', signature_description: 'Injects code' }] } });
+        }
+        return jsonResponse(200, { data: { relationships: { contacted_domains: { data: [{ type: 'domain', id: 'c2.example' }] } } } });
+      },
+    });
+    const read = async (value: string, type: 'ipv4' | 'sha256' | 'url') =>
+      (await Promise.all(virusTotal.investigation!({ value, type }).map((s) => s.run({ apiKey: 'k3y', http })))).flat();
+
+    expect(await read('1.2.3.4', 'ipv4')).toEqual([
+      { title: 'Community comments', items: ['2023-11-14: Mirai scanner'] },
+      { title: 'Files that communicate with it', items: ['bot.elf: 40/60 engines malicious, trojan.mirai'] },
+      { title: 'Domains that pointed to it', items: ['bad.example (2023-11-14)'] },
+    ]);
+    expect(await read('a'.repeat(64), 'sha256')).toEqual([
+      { title: 'Community comments', items: ['2023-11-14: Mirai scanner'] },
+      { title: 'Attack techniques seen in the sandbox', items: ['T1055: Injects code'] },
+      { title: 'Domains it contacts', items: ['c2.example'] },
+    ]);
+    expect(await read('http://x.example/', 'url')).toHaveLength(1);
+    expect(calls).toHaveLength(7);
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+
   it('requests a rescan with one POST per indicator type, and never submits unknown indicators', async () => {
     const calls: Array<{ url: string; method: string }> = [];
     const http = createProviderHttp({
@@ -233,6 +326,30 @@ describe('AbuseIPDB adapter', () => {
     expect(f).toMatchObject({ verdict: 'malicious', abuseConfidence: 100, metrics: { totalReports: 812, country: 'CN' } });
     expect(calls[0]!.url).toContain('ipAddress=1.2.3.4');
     expect((calls[0]!.init.headers as Record<string, string>).Key).toBe('k3y');
+  });
+
+  it('says what the address was reported for and what the reporters wrote', async () => {
+    const report = (categories: number[], comment: string) => ({ reportedAt: '2026-12-20T10:00:00+00:00', categories, comment });
+    const { lookup, calls } = harness(abuseIpdb, () =>
+      jsonResponse(200, {
+        data: {
+          abuseConfidenceScore: 100,
+          totalReports: 3,
+          reports: [report([14], 'Port scan on 22,\n 23'), report([14, 18, 22], 'Failed SSH login'), report([18, 99], 'Failed SSH login')],
+        },
+      }),
+    );
+    const f = await lookup('1.2.3.4', 'ipv4');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain('verbose=true');
+    expect(f.metrics.attackTypes).toBe('Port Scan (2), Brute-Force (2), SSH (1)');
+    expect(f.evidence).toEqual([
+      { title: 'Reported for (newest 3 reports)', items: ['Port Scan: 2 reports', 'Brute-Force: 2 reports', 'SSH: 1 report'] },
+      {
+        title: 'What reporters wrote',
+        items: ['2026-12-20 · Port Scan: Port scan on 22, 23', '2026-12-20 · Port Scan, Brute-Force, SSH: Failed SSH login'],
+      },
+    ]);
   });
 
   it('treats no reports as no detections, and whitelisted as benign', async () => {

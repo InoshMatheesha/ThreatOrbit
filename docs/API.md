@@ -214,6 +214,8 @@ Each returned item has the indicator, its `lines`/`originals`/`notes`, a `status
   - `status`, `outcome` (`found` / `not_found`) and `verdict`
   - `summary`, `detections` and `abuseConfidence`
   - `metrics`, `tags`, `references` and `permalink`
+  - `evidence`: the detail behind the verdict as `[{ title, items[] }]`, such as detections by engine, what an address was reported for, and what reporters wrote. Free text from outside services
+  - `notRead`: extra evidence that could not be read yet because of request limits
   - `lookedUpAt`, `expiresAt` and `cacheStatus`
   - `error { kind, message, httpStatus }`
   - `attempts`
@@ -250,7 +252,7 @@ Deletes all history: every batch, result and stored indicator. The body must be 
 
 Written by an AI model (Google Gemini or Anthropic Claude) from the lookup results. They are optional: until an administrator adds an AI key (see [AI settings](#ai-settings)) the feature is off, the `GET` endpoints return `data: null` with `meta.enabled: false`, and the `POST` endpoints return `AI_NOT_CONFIGURED`.
 
-What is sent to the model: the indicator values and, for each source, its verdict, summary, tags and a few details, plus ThreatOrbit's risk level and reasons. Batch labels, user names and email addresses are never sent. Everything from outside services is passed as quoted data, and the model's reply is checked against a schema; indicators it was not given are dropped.
+What is sent to the model: the indicator values and, for each source, its verdict, summary, tags, details, report titles and evidence (including public reports and community comments), plus ThreatOrbit's risk level and reasons. Batch labels, user names and email addresses are never sent. Everything from outside services is passed as quoted data, and the model's reply is checked against a schema; indicators it was not given are dropped.
 
 Explanations are stored with a fingerprint of the evidence they were written from. If lookups change afterwards, `stale` is `true` and a new one can be requested. New explanations count against `AI_DAILY_LIMIT`; saved ones are free.
 
@@ -285,7 +287,9 @@ Body `{ "refresh": false }`. Returns the saved summary when it is still current,
 
 ### `GET|POST /api/batches/:id/items/:index/explanation`
 
-The same, for one indicator (any risk level, including kept-local ones). `explanation` is `{ headline, whatIsIt, whyItMatters, confidence: "low" | "medium" | "high", nextSteps[] }`.
+The same, for one indicator (any risk level, including kept-local ones). `explanation` is `{ headline, whatIsIt, whyItMatters, confidence: "low" | "medium" | "high", nextSteps[], technical[] }`. `technical` has one `{ source, explanation, facts[] }` per source, and entries for sources that were not asked are dropped.
+
+Before writing, `POST` reads the VirusTotal evidence that needs extra requests: community comments, plus related files and address history (IPs and domains) or sandbox behaviour and contacted hosts (files). That is up to 3 requests, counted against the key limits and kept with the result, so each is read once. If a limit is reached the explanation is still written, and the item's `notRead` lists what is missing; `{ "refresh": true }` tries again.
 
 ---
 

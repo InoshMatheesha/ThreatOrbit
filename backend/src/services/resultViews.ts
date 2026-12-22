@@ -18,6 +18,9 @@ export interface ResultView {
   metrics?: Record<string, string | number | boolean>;
   tags?: string[];
   references?: Array<{ title: string; url: string }>;
+  evidence?: EnrichmentResultDoc['evidence'];
+  /** Extra evidence that could not be read yet (request limits). */
+  notRead?: string[];
   permalink?: string;
   lookedUpAt?: Date;
   expiresAt?: Date;
@@ -46,6 +49,8 @@ export function toResultView(r: EnrichmentResultDoc): ResultView {
     ...(r.metrics ? { metrics: r.metrics } : {}),
     ...(r.tags?.length ? { tags: r.tags } : {}),
     ...(r.references?.length ? { references: r.references } : {}),
+    ...(r.evidence?.length ? { evidence: r.evidence } : {}),
+    ...(r.investigated?.missing?.length ? { notRead: r.investigated.missing } : {}),
     ...(r.permalink ? { permalink: r.permalink } : {}),
     ...(r.lookedUpAt ? { lookedUpAt: r.lookedUpAt } : {}),
     ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}),
@@ -62,7 +67,7 @@ export const RESULT_FIELDS = {
   /** Detail view: everything. */
   full: {},
   /** Results table: `summary` and `tags` are still needed to answer the search box. */
-  list: { references: 0 },
+  list: { references: 0, evidence: 0, investigated: 0 },
   /**
    * Batch header: only risk levels and per-provider progress are derived, so this fetches
    * the handful of fields the risk rules read and nothing else. Keep it in step with
@@ -111,7 +116,16 @@ export function toListItem(item: ItemView): ItemView {
   const results: Partial<Record<ProviderId, ResultView>> = {};
   for (const [id, r] of Object.entries(item.results) as Array<[ProviderId, ResultView]>) {
     const metrics = listMetrics(r.metrics);
-    const { tags: _tags, references: _references, metrics: _metrics, lookedUpAt: _lookedUpAt, expiresAt: _expiresAt, ...rest } = r;
+    const {
+      tags: _tags,
+      references: _references,
+      evidence: _evidence,
+      notRead: _notRead,
+      metrics: _metrics,
+      lookedUpAt: _lookedUpAt,
+      expiresAt: _expiresAt,
+      ...rest
+    } = r;
     results[id] = { ...rest, ...(metrics ? { metrics } : {}) };
   }
   return { ...item, originals: [], risk: { ...item.risk, reasons: [], signals: [] }, results };

@@ -189,6 +189,9 @@ export interface ResultView {
   metrics?: Record<string, string | number | boolean>;
   tags?: string[];
   references?: Array<{ title: string; url: string }>;
+  evidence?: Array<{ title: string; items: string[] }>;
+  /** Extra evidence that could not be read yet (request limits). */
+  notRead?: string[];
   permalink?: string;
   lookedUpAt?: string;
   expiresAt?: string;
@@ -300,6 +303,8 @@ export interface ItemExplanation {
   whyItMatters: string;
   confidence: 'low' | 'medium' | 'high';
   nextSteps: string[];
+  /** One entry per source, for readers who open the details. */
+  technical: Array<{ source: string; explanation: string; facts: string[] }>;
 }
 
 export interface BatchExplanation {

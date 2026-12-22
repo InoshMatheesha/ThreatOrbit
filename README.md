@@ -77,6 +77,8 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 
 - Optional. One click turns the results into a short explanation written for people who are not security experts: what was found, why it matters and what to do next.
 - Available for a whole batch (summary plus the most serious indicators) and for any single indicator.
+- For a single indicator, the plain-text answer comes first and a Technical details section can be opened below it: attack types and report counts, malware names, engines, behaviour, relations and community comments, source by source.
+- Analysing one indicator also reads its VirusTotal relations and community comments: up to 3 extra VirusTotal requests, once per indicator, within the same key limits. Batches never spend these.
 - Works with Google Gemini (free tier available) or Anthropic Claude. An administrator pastes the key on the Sources page; it is checked, then stored in the database.
 - Only indicators and what the services said about them are sent; batch labels and user details are not.
 - Saved with the batch, marked when new results make them out of date, capped per day, and never able to change the risk level.
