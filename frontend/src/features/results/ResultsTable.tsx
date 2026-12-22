@@ -200,7 +200,7 @@ export function ResultsTable({ batch, version, selected, onSelect }: Props) {
         </div>
       </div>
 
-      <BulkVerify items={rows ?? []} />
+      <BulkVerify items={rows ?? []} partial={total > (rows?.length ?? 0)} />
 
       {error && (
         <div className="p-4">

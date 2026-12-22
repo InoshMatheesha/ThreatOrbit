@@ -127,13 +127,15 @@ interface Feedback {
 }
 
 export interface BulkVerifyProps {
-  /** Every indicator in the batch (only provider-eligible ones are opened). */
+  /** The indicators listed in the table right now (only provider-eligible ones are opened). */
   items: ItemView[];
+  /** The table has more pages than the one listed. */
+  partial?: boolean;
   className?: string;
 }
 
-/** Toolbar that opens every indicator of the batch in a provider's website, one tab each. */
-export function BulkVerify({ items, className = '' }: BulkVerifyProps) {
+/** Toolbar that opens every listed indicator in a provider's website, one tab each. */
+export function BulkVerify({ items, partial = false, className = '' }: BulkVerifyProps) {
   const [scope, setScope] = useState<Kind | 'all'>('all');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,7 +181,7 @@ export function BulkVerify({ items, className = '' }: BulkVerifyProps) {
           >
             ⚡
           </span>
-          <span className="text-[13px] font-semibold text-ink">Open all in tabs</span>
+          <span className="text-[13px] font-semibold text-ink">{partial ? 'Open this page in tabs' : 'Open all in tabs'}</span>
           <span className="text-[12px] text-muted">{scopeLabel}</span>
           {kinds.length > 1 && (
             <span className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Indicators to open">

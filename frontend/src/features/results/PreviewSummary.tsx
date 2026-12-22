@@ -58,9 +58,9 @@ export function PreviewSummary({ result, onEnrich }: Props) {
       <div className="card flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-3xl">
           <Notice tone="warn">
-            <strong>Before enriching:</strong> eligible indicators are sent to outside services (VirusTotal, AbuseIPDB, AlienVault OTX,
-            URLhaus). Do not submit anything sensitive, such as internal hostnames or customer data inside URLs. Private IPs and internal
-            domains stay on this computer.
+            <strong>Before enriching:</strong> eligible indicators are sent to the outside services you select (VirusTotal, AbuseIPDB,
+            AlienVault OTX, URLhaus). Do not submit anything sensitive, such as internal hostnames or customer data inside URLs. Private IPs
+            and internal domains are never sent to them.
           </Notice>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row lg:shrink-0">
@@ -75,7 +75,7 @@ export function PreviewSummary({ result, onEnrich }: Props) {
             onClick={onEnrich}
             title={!limits.withinBatchLimit ? 'Over the batch limit' : undefined}
           >
-            Enrich {stats.eligible.toLocaleString()} indicators
+            Enrich {stats.eligible.toLocaleString()} {stats.eligible === 1 ? 'indicator' : 'indicators'}
           </button>
         </div>
       </div>

@@ -76,10 +76,20 @@ const steps = z.array(text(240)).transform((l) => l.filter(Boolean).slice(0, 5))
 
 const itemSchema = z.object({
   headline: text(140),
-  whatIsIt: text(500),
-  whyItMatters: text(500),
+  whatIsIt: text(600),
+  whyItMatters: text(900),
   confidence: z.enum(['low', 'medium', 'high']),
   nextSteps: steps,
+  /** Per source, for readers who open the details. Empty for models that leave it out and for older saved copies. */
+  technical: z
+    .array(
+      z.object({
+        source: text(80),
+        explanation: text(1200),
+        facts: z.array(text(300)).transform((l) => l.filter(Boolean).slice(0, 10)),
+      }),
+    )
+    .default([]),
 });
 const batchSchema = z.object({
   headline: text(140),
@@ -364,7 +374,21 @@ export function normalizeBatchExplanation(raw: unknown, top: Array<{ value: stri
   });
 }
 
-export function normalizeItemExplanation(raw: unknown, defaultHeadline = 'Indicator analysis'): ItemExplanation {
+/** Technical entries for the sources that were really asked, under their real names. Anything else is dropped. */
+function normalizeTechnical(raw: unknown, sources: string[]) {
+  if (!Array.isArray(raw)) return [];
+  const known = new Map(sources.map((s) => [s.toLowerCase(), s]));
+  return raw.flatMap((entry: unknown) => {
+    const e = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const source = known.get(normalizeString(e.source ?? e.provider ?? e.title).toLowerCase());
+    const explanation = normalizeString(e.explanation ?? e.summary ?? e.description);
+    if (!source || !explanation) return [];
+    known.delete(source.toLowerCase());
+    return [{ source, explanation, facts: normalizeArray(e.facts ?? e.details) }];
+  });
+}
+
+export function normalizeItemExplanation(raw: unknown, defaultHeadline = 'Indicator analysis', sources: string[] = []): ItemExplanation {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return itemSchema.parse(raw);
   }
@@ -381,6 +405,7 @@ export function normalizeItemExplanation(raw: unknown, defaultHeadline = 'Indica
     whyItMatters: rawWhy !== undefined ? normalizeString(rawWhy) : undefined,
     confidence: normalizeConfidence(obj.confidence),
     nextSteps: rawNextSteps !== undefined ? normalizeArray(rawNextSteps) : undefined,
+    technical: normalizeTechnical(obj.technical ?? obj.technicalDetails ?? obj.technical_details, sources),
   });
 }
 
@@ -645,7 +670,11 @@ export class AiService {
     }
     const raw = await this.generate({ system: SYSTEM_PROMPT, prompt: itemPrompt(payload), schema: ITEM_SCHEMA });
     // Normalize and validate, guaranteeing strict schema compatibility across all models
-    const explanation = normalizeItemExplanation(raw.json, item.value);
+    const explanation = normalizeItemExplanation(
+      raw.json,
+      item.value,
+      payload.providers.map((p) => p.provider),
+    );
     return this.store('item', batch._id, item.index, inputHash, explanation, raw.model, actor);
   }
 

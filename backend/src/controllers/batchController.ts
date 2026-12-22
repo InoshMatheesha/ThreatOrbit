@@ -18,6 +18,11 @@ const createFields = {
   label: z.string().trim().max(120).optional(),
   acknowledgeThirdPartySharing: booleanish.default(false),
   includeReanalysis: booleanish.default(false),
+  /** Sources to ask; every ready one when omitted. A comma-separated string in multipart forms. */
+  providers: z.preprocess(
+    (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()) : v),
+    z.array(z.enum(PROVIDER_IDS)).min(1).optional(),
+  ),
 };
 const createJsonSchema = z.strictObject({ text: z.string(), ...createFields });
 const createMultipartSchema = z.strictObject(createFields);
@@ -107,6 +112,7 @@ export function batchHandlers(config: AppConfig, service: EnrichmentService) {
       source,
       ...(fields.label ? { label: fields.label } : {}),
       includeReanalysis: fields.includeReanalysis,
+      ...(fields.providers ? { providers: fields.providers } : {}),
     });
     res.status(201).json({ data: publicBatch(batch) });
   };

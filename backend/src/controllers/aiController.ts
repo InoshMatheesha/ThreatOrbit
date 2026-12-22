@@ -45,8 +45,17 @@ export function aiHandlers(service: EnrichmentService, ai: AiService) {
 
   const explainItem: RequestHandler = async (req, res) => {
     const { refresh } = bodySchema.parse(req.body ?? {});
-    const { batch, views } = await load(req.params.id);
-    const item = find(views, req.params.index);
+    let { batch, views } = await load(req.params.id);
+    let item = find(views, req.params.index);
+    if ((await ai.status()).enabled) {
+      const saved = refresh ? null : await ai.getItem(batch, item);
+      if (!saved || saved.stale) {
+        // Read relations and community comments first, so the explanation is written from the full picture.
+        await service.investigate(batch._id, item.index);
+        ({ batch, views } = await load(req.params.id));
+        item = find(views, req.params.index);
+      }
+    }
     res.json(await present(await ai.explainItem(batch, item, req.user!, refresh), ai));
   };
 

@@ -1,7 +1,7 @@
 import { model, Schema, type Types } from 'mongoose';
 import type { ProviderId } from '../config/env.js';
 import type { IndicatorType } from '../parser/types.js';
-import type { Detections, ErrorKind, LookupOutcome, Reference, Verdict } from '../providers/types.js';
+import type { Detections, ErrorKind, EvidenceSection, LookupOutcome, Reference, Verdict } from '../providers/types.js';
 
 export const LOOKUP_STATUSES = ['queued', 'running', 'completed', 'failed', 'cancelled'] as const;
 export type LookupStatus = (typeof LOOKUP_STATUSES)[number];
@@ -35,6 +35,9 @@ export interface EnrichmentResultDoc {
   metrics?: Record<string, string | number | boolean>;
   tags?: string[];
   references?: Reference[];
+  evidence?: EvidenceSection[];
+  /** Extra evidence read for an explanation: finished step ids, and labels of what could not be read yet. */
+  investigated?: { at: Date; done: string[]; missing: string[] };
   permalink?: string;
   lookedUpAt?: Date;
   expiresAt?: Date;
@@ -66,6 +69,8 @@ const resultSchema = new Schema<EnrichmentResultDoc>(
     metrics: { type: Schema.Types.Mixed },
     tags: [String],
     references: [{ _id: false, title: String, url: String }],
+    evidence: { type: [{ _id: false, title: String, items: [String] }], default: undefined },
+    investigated: { type: { _id: false, at: Date, done: [String], missing: [String] }, default: undefined },
     permalink: String,
     lookedUpAt: Date,
     expiresAt: Date,

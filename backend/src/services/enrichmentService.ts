@@ -23,7 +23,15 @@ import {
 import { vaultFor } from '../lib/crypto.js';
 import type { ParseResult } from '../parser/types.js';
 import type { ProviderRegistry } from '../providers/registry.js';
-import { isRetryableKind, ProviderError, type ErrorKind, type ProviderFinding, type ProviderLimits } from '../providers/types.js';
+import {
+  isRetryableKind,
+  ProviderError,
+  type ErrorKind,
+  type EvidenceSection,
+  type InvestigationStep,
+  type ProviderFinding,
+  type ProviderLimits,
+} from '../providers/types.js';
 import type { LookupJob, LookupQueue, ProcessOutcome } from '../queue/types.js';
 import { audit } from './audit.js';
 import type { Principal } from './authService.js';
@@ -40,6 +48,8 @@ const MAX_ORIGINALS_PER_ITEM = 20;
 const NOT_RETRYABLE_BY_USER: ReadonlySet<ErrorKind> = new Set(['invalid_request']);
 /** Provider and server clocks differ slightly; an analysis this close before the request still counts as the new one. */
 const REANALYSIS_CLOCK_SKEW_MS = 30_000;
+/** Reading extra evidence happens while someone waits, and must leave time for the AI inside the serverless limit. */
+const INVESTIGATION_BUDGET_MS = 8_000;
 
 function msUntilUtcMidnight(now = Date.now()): number {
   return 86_400_000 - (now % 86_400_000);
@@ -50,6 +60,8 @@ export interface CreateBatchOptions {
   label?: string;
   source: BatchDoc['source'];
   includeReanalysis?: boolean;
+  /** Ask only these providers. Every ready one when omitted. */
+  providers?: ProviderId[];
 }
 
 export interface EnrichmentDeps {
@@ -69,6 +81,7 @@ function findingFields(f: ProviderFinding) {
     metrics: f.metrics,
     tags: f.tags,
     references: f.references,
+    evidence: f.evidence ?? [],
     ...(f.detections ? { detections: f.detections } : {}),
     ...(f.abuseConfidence !== undefined ? { abuseConfidence: f.abuseConfidence } : {}),
     ...(f.permalink ? { permalink: f.permalink } : {}),
@@ -138,11 +151,11 @@ export class EnrichmentService {
 
   // ---------------------------------------------------------------- batches
 
-  snapshotProviders(): ProviderSnapshot[] {
+  snapshotProviders(chosen?: ReadonlySet<ProviderId>): ProviderSnapshot[] {
     return this.deps.registry.all().map((r) => ({
       id: r.adapter.id,
       name: r.adapter.name,
-      state: r.state,
+      state: r.state === 'ready' && chosen && !chosen.has(r.adapter.id) ? ('skipped' as const) : r.state,
       supports: [...r.adapter.supports],
       requestsPerMinute: r.limits.requestsPerMinute,
     }));
@@ -151,13 +164,19 @@ export class EnrichmentService {
   async createBatch(parsed: ParseResult, opts: CreateBatchOptions): Promise<BatchDoc> {
     const { config, registry, queue, logger } = this.deps;
     await this.refreshProviders();
-    const providers = registry.ready();
-    if (providers.length === 0) {
+    const ready = registry.ready();
+    if (ready.length === 0) {
       throw new ApiError(
         409,
         'NO_PROVIDERS_CONFIGURED',
         'No threat intel provider is configured. An administrator can add API keys on the Sources page.',
       );
+    }
+    const chosen = opts.providers ? new Set(opts.providers) : undefined;
+    const providers = chosen ? ready.filter((r) => chosen.has(r.adapter.id)) : ready;
+    if (chosen && providers.length < chosen.size) {
+      const missing = [...chosen].filter((id) => !providers.some((r) => r.adapter.id === id));
+      throw new ApiError(409, 'PROVIDER_NOT_READY', `Not available right now: ${missing.join(', ')}. Choose other sources and try again.`);
     }
 
     const items: BatchItem[] = parsed.indicators.map((ind, index) => ({
@@ -181,6 +200,10 @@ export class EnrichmentService {
         `${eligible.length} indicators exceed the batch limit of ${config.limits.maxBatchSize}. Split the input into smaller batches.`,
         { eligible: eligible.length, maxBatchSize: config.limits.maxBatchSize },
       );
+    }
+
+    if (chosen && !eligible.some((i) => providers.some((r) => r.adapter.supports.includes(i.type)))) {
+      throw new ApiError(400, 'NOTHING_TO_ENRICH', 'The chosen sources do not support any of these indicators');
     }
 
     const batchId = randomUUID();
@@ -220,6 +243,8 @@ export class EnrichmentService {
             metrics: hit.metrics,
             tags: hit.tags,
             references: hit.references,
+            ...(hit.evidence?.length ? { evidence: hit.evidence } : {}),
+            ...(hit.investigated ? { investigated: hit.investigated } : {}),
             ...(hit.detections ? { detections: hit.detections } : {}),
             ...(hit.abuseConfidence !== undefined ? { abuseConfidence: hit.abuseConfidence } : {}),
             ...(hit.permalink ? { permalink: hit.permalink } : {}),
@@ -239,7 +264,7 @@ export class EnrichmentService {
       ...(opts.label ? { label: opts.label } : {}),
       status: 'queued',
       mode: parsed.mode,
-      includeReanalysis: Boolean(opts.includeReanalysis),
+      includeReanalysis: Boolean(opts.includeReanalysis && providers.some((r) => r.adapter.reanalyse)),
       source: opts.source,
       createdBy: { id: opts.actor.id, email: opts.actor.email, name: opts.actor.name },
       totals: {
@@ -250,7 +275,7 @@ export class EnrichmentService {
         duplicates: parsed.stats.duplicates,
       },
       counters: { total: docs.length, queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0, cached: 0 },
-      providers: this.snapshotProviders(),
+      providers: this.snapshotProviders(chosen),
       items,
     });
 
@@ -578,6 +603,76 @@ export class EnrichmentService {
       return { kind: 'done' };
     } finally {
       await this.refreshBatch(job.batchId);
+    }
+  }
+
+  /**
+   * Read the evidence that costs extra requests (relations, community comments) for one indicator,
+   * and keep it with the lookup. Steps already read are not repeated. Limits are respected and
+   * nothing here ever fails the caller: what could not be read is recorded as missing.
+   */
+  async investigate(batchId: string, itemIndex: number, budgetMs = INVESTIGATION_BUDGET_MS): Promise<void> {
+    const results = await EnrichmentResult.find({ batchId, itemIndex, status: 'completed', outcome: 'found' }).lean();
+    await Promise.all(
+      results.map(async (result) => {
+        const { adapter, state, http } = this.deps.registry.get(result.provider);
+        if (state !== 'ready' || !adapter.investigation) return;
+        const done = new Set(result.investigated?.done ?? []);
+        const steps = adapter.investigation({ value: result.value, type: result.type }).filter((s) => !done.has(s.id));
+        if (!steps.length) return;
+
+        const found = new Map<string, EvidenceSection[]>();
+        const deadline = new Promise<void>((resolve) => setTimeout(resolve, budgetMs).unref());
+        await Promise.race([
+          deadline,
+          Promise.all(
+            steps.map(async (step) => {
+              const sections = await this.investigationStep(result.provider, step, http);
+              if (sections) found.set(step.id, sections);
+            }),
+          ),
+        ]);
+        // Copied now: a step that finishes after the deadline must not change what is stored.
+        const read = steps.filter((s) => found.has(s.id));
+        const evidence = read.flatMap((s) => found.get(s.id)!);
+        const missing = steps.filter((s) => !read.includes(s)).map((s) => s.label);
+        await EnrichmentResult.updateOne(
+          // Two people can ask at once; only the first one's copy is added.
+          {
+            _id: result._id,
+            ...(result.investigated ? { 'investigated.at': result.investigated.at } : { investigated: { $exists: false } }),
+          },
+          {
+            $set: { investigated: { at: new Date(), done: [...done, ...read.map((s) => s.id)], missing } },
+            ...(evidence.length ? { $push: { evidence: { $each: evidence } } } : {}),
+          },
+        );
+      }),
+    );
+  }
+
+  /** The step's evidence (possibly none), or null when it should be tried again another time. */
+  private async investigationStep(
+    provider: ProviderId,
+    step: InvestigationStep,
+    http: Parameters<InvestigationStep['run']>[0]['http'],
+  ): Promise<EvidenceSection[] | null> {
+    try {
+      const grant = await this.keyService.acquire(provider);
+      if (grant.kind !== 'granted') return null;
+      try {
+        return await step.run({ apiKey: grant.key.apiKey, http });
+      } catch (err) {
+        if (!(err instanceof ProviderError)) throw err;
+        // 403: this plan does not include the data. The key itself is fine, and asking again would not help.
+        if (err.options.httpStatus === 403 || err.kind === 'invalid_request') return [];
+        if (err.kind === 'rate_limited') await this.keyService.pauseKey(grant.key, err.options.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS);
+        this.deps.logger.warn({ provider, step: step.id, kind: err.kind }, 'Extra evidence could not be read');
+        return null;
+      }
+    } catch (err) {
+      this.deps.logger.error({ provider, step: step.id, err: (err as Error).message }, 'Reading extra evidence failed');
+      return null;
     }
   }
 

@@ -52,6 +52,7 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 
 ### Enrichment
 
+- Choose which sources to ask for each batch: all of them, or any selection such as only VirusTotal or only AbuseIPDB.
 - Read-only lookups. Nothing is uploaded or submitted for analysis.
 - Each provider has its own rate limit, concurrency, timeout, exponential back-off, `Retry-After` handling and a persistent daily quota guard.
 - Fresh results are cached (24 hours by default) and reused across batches.
@@ -64,7 +65,7 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 - Timeouts, authentication failures, exhausted quotas and provider errors are reported as such and are never treated as a clean result.
 - Results table with filtering by risk, type, provider, status and disagreement, plus search, sorting and pagination.
 - Detail panel with full evidence, tags, references and provider permalinks.
-- CSV and JSON export.
+- Excel and JSON export.
 
 ### Interface
 
@@ -76,6 +77,8 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 
 - Optional. One click turns the results into a short explanation written for people who are not security experts: what was found, why it matters and what to do next.
 - Available for a whole batch (summary plus the most serious indicators) and for any single indicator.
+- For a single indicator, the plain-text answer comes first and a Technical details section can be opened below it: attack types and report counts, malware names, engines, behaviour, relations and community comments, source by source.
+- Analysing one indicator also reads its VirusTotal relations and community comments: up to 3 extra VirusTotal requests, once per indicator, within the same key limits. Batches never spend these.
 - Works with Google Gemini (free tier available) or Anthropic Claude. An administrator pastes the key on the Sources page; it is checked, then stored in the database.
 - Only indicators and what the services said about them are sent; batch labels and user details are not.
 - Saved with the batch, marked when new results make them out of date, capped per day, and never able to change the risk level.
@@ -273,7 +276,7 @@ Default rules are defined in `backend/src/config/riskRules.ts` and can be overri
 | Outbound requests | HTTPS only, restricted to each provider's allowlisted host, redirects refused, hard timeouts |
 | Application hardening | Strict Content Security Policy and security headers, schema validation on every request, upload size, type and encoding checks |
 | AI explanations | Opt-in, behind sign-in, capped per day. The key is set by administrators only, checked with the provider before saving, and never sent back to the browser (only its last four characters). Outside-service text is passed as quoted data and the reply is validated against a schema, so a hostile indicator cannot steer the model or add entries. Output is rendered as plain text |
-| Data handling | Request logs exclude query strings and bodies; CSV exports are protected against formula injection; the audit log never records indicator values |
+| Data handling | Request logs exclude query strings and bodies; Excel exports store every value as text or a number, never as a formula; the audit log never records indicator values |
 
 ## API reference
 

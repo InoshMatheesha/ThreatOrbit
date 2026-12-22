@@ -28,9 +28,10 @@ Successful responses wrap their payload in `data` (lists also include `meta`). E
 | `FORBIDDEN` | 403 | Signed in but not allowed: the role is too low, it is not your batch, or the request came from another site. |
 | `CONFLICT` | 409 | Duplicate email, the change would leave no active admin, a provider key that is already stored, or a change to a key that comes from the server environment. |
 | `ACCOUNT_LOCKED` | 429 | Five failed sign-ins: the account is locked for 15 minutes. |
-| `NOTHING_TO_ENRICH` | 400 | The input has no provider-eligible indicators. |
+| `NOTHING_TO_ENRICH` | 400 | The input has no provider-eligible indicators, or the chosen sources support none of them. |
 | `NOT_FOUND` | 404 | Unknown route, batch, item or lookup. |
 | `NO_PROVIDERS_CONFIGURED` | 409 | No provider has a usable API key (environment variable or one added on the Sources page). |
+| `PROVIDER_NOT_READY` | 409 | A source chosen in `providers` has no usable API key or is disabled. |
 | `BATCH_NOT_ACTIVE` | 409 | Cancel/retry on a batch that is finished or cancelled. |
 | `NOT_RETRYABLE` / `NOTHING_TO_RETRY` | 409 | The lookup is not failed, or failed in a way retrying cannot fix. |
 | `PAYLOAD_TOO_LARGE` / `FILE_TOO_LARGE` / `TOO_MANY_LINES` | 413 | Input over `MAX_UPLOAD_BYTES` / `MAX_INPUT_LINES`. |
@@ -150,9 +151,11 @@ Creates a batch and queues its lookups. The input is the same as for preview (JS
 | `acknowledgeThirdPartySharing` | boolean | Required, and must be `true`. |
 | `label` | string, up to 120 characters | Optional name. |
 | `includeReanalysis` | boolean | Optional, default `false`. Asks VirusTotal to rescan each indicator and returns the fresh analysis (see below). |
+| `providers` | array of `virustotal`, `abuseipdb`, `otx`, `urlhaus` | Optional: ask only these sources. Every ready source when omitted. In multipart forms, a comma-separated string. |
 
 How the batch is built:
 
+- **Sources:** a ready source left out of `providers` is listed in the batch with the state `skipped`. Choosing one that has no key or is disabled returns `409 PROVIDER_NOT_READY`, and choosing only sources that support none of the indicators returns `400 NOTHING_TO_ENRICH`.
 - **Re-parsing:** the server parses the input again itself and never trusts the client.
 - **Exclusions:** private and internal indicators are recorded but not looked up.
 - **Cache:** fresh cached results are copied instead of calling providers again (except VirusTotal when `includeReanalysis` is set).
@@ -211,6 +214,8 @@ Each returned item has the indicator, its `lines`/`originals`/`notes`, a `status
   - `status`, `outcome` (`found` / `not_found`) and `verdict`
   - `summary`, `detections` and `abuseConfidence`
   - `metrics`, `tags`, `references` and `permalink`
+  - `evidence`: the detail behind the verdict as `[{ title, items[] }]`, such as detections by engine, what an address was reported for, and what reporters wrote. Free text from outside services
+  - `notRead`: extra evidence that could not be read yet because of request limits
   - `lookedUpAt`, `expiresAt` and `cacheStatus`
   - `error { kind, message, httpStatus }`
   - `attempts`
@@ -247,7 +252,7 @@ Deletes all history: every batch, result and stored indicator. The body must be 
 
 Written by an AI model (Google Gemini or Anthropic Claude) from the lookup results. They are optional: until an administrator adds an AI key (see [AI settings](#ai-settings)) the feature is off, the `GET` endpoints return `data: null` with `meta.enabled: false`, and the `POST` endpoints return `AI_NOT_CONFIGURED`.
 
-What is sent to the model: the indicator values and, for each source, its verdict, summary, tags and a few details, plus ThreatOrbit's risk level and reasons. Batch labels, user names and email addresses are never sent. Everything from outside services is passed as quoted data, and the model's reply is checked against a schema; indicators it was not given are dropped.
+What is sent to the model: the indicator values and, for each source, its verdict, summary, tags, details, report titles and evidence (including public reports and community comments), plus ThreatOrbit's risk level and reasons. Batch labels, user names and email addresses are never sent. Everything from outside services is passed as quoted data, and the model's reply is checked against a schema; indicators it was not given are dropped.
 
 Explanations are stored with a fingerprint of the evidence they were written from. If lookups change afterwards, `stale` is `true` and a new one can be requested. New explanations count against `AI_DAILY_LIMIT`; saved ones are free.
 
@@ -282,7 +287,9 @@ Body `{ "refresh": false }`. Returns the saved summary when it is still current,
 
 ### `GET|POST /api/batches/:id/items/:index/explanation`
 
-The same, for one indicator (any risk level, including kept-local ones). `explanation` is `{ headline, whatIsIt, whyItMatters, confidence: "low" | "medium" | "high", nextSteps[] }`.
+The same, for one indicator (any risk level, including kept-local ones). `explanation` is `{ headline, whatIsIt, whyItMatters, confidence: "low" | "medium" | "high", nextSteps[], technical[] }`. `technical` has one `{ source, explanation, facts[] }` per source, and entries for sources that were not asked are dropped.
+
+Before writing, `POST` reads the VirusTotal evidence that needs extra requests: community comments, plus related files and address history (IPs and domains) or sandbox behaviour and contacted hosts (files). That is up to 3 requests, counted against the key limits and kept with the result, so each is read once. If a limit is reached the explanation is still written, and the item's `notRead` lists what is missing; `{ "refresh": true }` tries again.
 
 ---
 
@@ -381,11 +388,11 @@ The models the current key can use: `[{ "id": "gemini-2.5-flash", "name": "Gemin
 
 ## Exports and audit
 
-### `GET /api/exports/:batchId?format=csv|json`
+### `GET /api/exports/:batchId?format=xlsx|json`
 
 Downloads the batch as an attachment. Every export is recorded in the audit log.
 
-- **CSV:** one row per indicator with the columns `indicator`, `Virus total count` (VirusTotal engines flagging it malicious), `total_engines`, `abuse_confidence` (AbuseIPDB score), `abuse domain` (the domain AbuseIPDB associates with the IP), `sophos detection` (the Sophos engine's verdict, for results VirusTotal rates malicious) and `otx_pulses` (the number of AlienVault OTX pulses referencing the indicator, `0` when OTX has no record). Cells are empty where a provider has no result. Cells are protected against formula injection, and the file has a UTF-8 BOM so Excel opens it correctly. The JSON export holds the full detail.
+- **Excel** (`xlsx`, the default): named `ThreatOrbit_0001.xlsx`; each batch gets the next number at its first Excel download and keeps it. One sheet with one row per indicator, grouped under a title row per kind (`IP ADDRESSES`, `DOMAINS`, `URLS`, `FILE HASHES`, each with its count; kinds with no indicators are left out) and in input order inside each group. The columns are `Indicator`, `Virus total count` (engines flagging it malicious and total engines, e.g. `4 / 92`), `OTX Pulses` (`0` when OTX has no record), `abuse_confidence` (AbuseIPDB score), `Abuse Domain` (the domain AbuseIPDB associates with the IP) and `Sophos Detection` (the Sophos engine's verdict for results VirusTotal rates malicious, `Clean` for other analysed results). Cells read `N/A` where a provider has no result. Values are stored as text or numbers, never as formulas. The JSON export holds the full detail.
 - **JSON:** the batch metadata plus every indicator with its risk and provider results.
 
 ### `GET /api/audit?limit=100` *(admin)*
