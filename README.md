@@ -64,7 +64,7 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 - Timeouts, authentication failures, exhausted quotas and provider errors are reported as such and are never treated as a clean result.
 - Results table with filtering by risk, type, provider, status and disagreement, plus search, sorting and pagination.
 - Detail panel with full evidence, tags, references and provider permalinks.
-- CSV and JSON export.
+- Excel and JSON export.
 
 ### Interface
 
@@ -273,7 +273,7 @@ Default rules are defined in `backend/src/config/riskRules.ts` and can be overri
 | Outbound requests | HTTPS only, restricted to each provider's allowlisted host, redirects refused, hard timeouts |
 | Application hardening | Strict Content Security Policy and security headers, schema validation on every request, upload size, type and encoding checks |
 | AI explanations | Opt-in, behind sign-in, capped per day. The key is set by administrators only, checked with the provider before saving, and never sent back to the browser (only its last four characters). Outside-service text is passed as quoted data and the reply is validated against a schema, so a hostile indicator cannot steer the model or add entries. Output is rendered as plain text |
-| Data handling | Request logs exclude query strings and bodies; CSV exports are protected against formula injection; the audit log never records indicator values |
+| Data handling | Request logs exclude query strings and bodies; Excel exports store every value as text or a number, never as a formula; the audit log never records indicator values |
 
 ## API reference
 

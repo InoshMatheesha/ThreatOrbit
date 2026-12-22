@@ -381,11 +381,11 @@ The models the current key can use: `[{ "id": "gemini-2.5-flash", "name": "Gemin
 
 ## Exports and audit
 
-### `GET /api/exports/:batchId?format=csv|json`
+### `GET /api/exports/:batchId?format=xlsx|json`
 
 Downloads the batch as an attachment. Every export is recorded in the audit log.
 
-- **CSV:** one row per indicator with the columns `indicator`, `Virus total count` (VirusTotal engines flagging it malicious), `total_engines`, `abuse_confidence` (AbuseIPDB score), `abuse domain` (the domain AbuseIPDB associates with the IP), `sophos detection` (the Sophos engine's verdict, for results VirusTotal rates malicious) and `otx_pulses` (the number of AlienVault OTX pulses referencing the indicator, `0` when OTX has no record). Cells are empty where a provider has no result. Cells are protected against formula injection, and the file has a UTF-8 BOM so Excel opens it correctly. The JSON export holds the full detail.
+- **Excel** (`xlsx`, the default): named `ThreatOrbit_0001.xlsx`; each batch gets the next number at its first Excel download and keeps it. One sheet with one row per indicator, grouped under a title row per kind (`IP ADDRESSES`, `DOMAINS`, `URLS`, `FILE HASHES`, each with its count; kinds with no indicators are left out) and in input order inside each group. The columns are `Indicator`, `Virus total count` (engines flagging it malicious and total engines, e.g. `4 / 92`), `OTX Pulses` (`0` when OTX has no record), `abuse_confidence` (AbuseIPDB score), `Abuse Domain` (the domain AbuseIPDB associates with the IP) and `Sophos Detection` (the Sophos engine's verdict for results VirusTotal rates malicious, `Clean` for other analysed results). Cells read `N/A` where a provider has no result. Values are stored as text or numbers, never as formulas. The JSON export holds the full detail.
 - **JSON:** the batch metadata plus every indicator with its risk and provider results.
 
 ### `GET /api/audit?limit=100` *(admin)*

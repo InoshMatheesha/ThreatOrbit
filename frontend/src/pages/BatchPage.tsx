@@ -146,8 +146,8 @@ export function BatchPage({ id }: { id: string }) {
               <RefreshIcon size={15} /> {busy === 'retry' ? 'Retrying…' : `Retry ${c.failed} failed`}
             </button>
           )}
-          <a className="btn" href={`/api/exports/${batch.id}?format=csv`} download>
-            <DownloadIcon size={15} /> CSV
+          <a className="btn" href={`/api/exports/${batch.id}?format=xlsx`} download>
+            <DownloadIcon size={15} /> Excel
           </a>
           <a className="btn" href={`/api/exports/${batch.id}?format=json`} download>
             <DownloadIcon size={15} /> JSON

@@ -60,6 +60,8 @@ export interface BatchDoc {
   updatedAt: Date;
   completedAt?: Date;
   cancelledAt?: Date;
+  /** The number in the Excel file name, given at the first Excel download and kept after that. */
+  exportNumber?: number;
 }
 
 const countersSchema = {
@@ -108,6 +110,7 @@ const batchSchema = new Schema<BatchDoc>(
     ],
     completedAt: Date,
     cancelledAt: Date,
+    exportNumber: Number,
   },
   { timestamps: true, versionKey: false },
 );
