@@ -72,6 +72,12 @@ export class MemoryLookupQueue implements LookupQueue {
     this.checkIdle();
   }
 
+  async settle(jobs: LookupJob[]) {
+    const ids = new Set(jobs.map((j) => j.resultId));
+    for (const lane of this.lanes.values()) lane.waiting = lane.waiting.filter((j) => !ids.has(j.resultId));
+    this.checkIdle();
+  }
+
   async close() {
     this.closed = true;
     for (const entry of this.delayed) clearTimeout(entry.timer);

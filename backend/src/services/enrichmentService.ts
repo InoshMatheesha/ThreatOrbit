@@ -36,6 +36,7 @@ import type { LookupJob, LookupQueue, ProcessOutcome } from '../queue/types.js';
 import { audit } from './audit.js';
 import type { Principal } from './authService.js';
 import { ProviderKeyService, type PoolKey } from './providerKeyService.js';
+import { takeOnce } from './providerUsage.js';
 
 /** A 429 asking us to wait longer than this is a quota, not a burst limit. */
 const QUOTA_RETRY_AFTER_MS = 10 * 60_000;
@@ -50,6 +51,10 @@ const NOT_RETRYABLE_BY_USER: ReadonlySet<ErrorKind> = new Set(['invalid_request'
 const REANALYSIS_CLOCK_SKEW_MS = 30_000;
 /** Reading extra evidence happens while someone waits, and must leave time for the AI inside the serverless limit. */
 const INVESTIGATION_BUDGET_MS = 8_000;
+/** Addresses of one network that must still be waiting for a network check to be worth its request. */
+const MIN_NETWORK_NEIGHBOURS = 3;
+/** After a refused network check (e.g. the plan does not include it), leave them out for this long. */
+const NETWORK_CHECK_RETRY_MS = 60 * 60_000;
 
 function msUntilUtcMidnight(now = Date.now()): number {
   return 86_400_000 - (now % 86_400_000);
@@ -89,7 +94,8 @@ function findingFields(f: ProviderFinding) {
 }
 
 export class EnrichmentService {
-  private refreshChains = new Map<string, Promise<void>>();
+  private refreshing = new Map<string, Promise<void>>();
+  private refreshWaiting = new Map<string, Promise<void>>();
   private timers: NodeJS.Timeout[] = [];
 
   /** API key pools per provider (environment key plus keys added by administrators). */
@@ -279,16 +285,19 @@ export class EnrichmentService {
       items,
     });
 
-    const inserted = docs.length ? await EnrichmentResult.insertMany(docs) : [];
-    await Indicator.bulkWrite(
-      items.map((i) => ({
-        updateOne: {
-          filter: { type: i.type, value: i.value },
-          update: { $setOnInsert: { firstSeenAt: now }, $set: { lastSeenAt: now }, $inc: { submissions: 1 } },
-          upsert: true,
-        },
-      })),
-    );
+    const [inserted] = await Promise.all([
+      docs.length ? EnrichmentResult.insertMany(docs) : [],
+      Indicator.bulkWrite(
+        items.map((i) => ({
+          updateOne: {
+            filter: { type: i.type, value: i.value },
+            update: { $setOnInsert: { firstSeenAt: now }, $set: { lastSeenAt: now }, $inc: { submissions: 1 } },
+            upsert: true,
+          },
+        })),
+        { ordered: false },
+      ),
+    ]);
 
     const jobs: LookupJob[] = inserted
       .filter((r) => r.status === 'queued')
@@ -306,18 +315,27 @@ export class EnrichmentService {
     return (await Batch.findById(batchId).lean())!;
   }
 
-  /** Recompute counters from the lookups and derive the batch status. Serialized per batch. */
+  /**
+   * Recompute counters from the lookups and derive the batch status. One at a time per batch; calls
+   * that arrive meanwhile share the next run, because counting a large batch takes a while.
+   */
   refreshBatch(batchId: string): Promise<void> {
-    const previous = this.refreshChains.get(batchId) ?? Promise.resolve();
-    const next = previous
-      .then(() => this.doRefresh(batchId))
+    const waiting = this.refreshWaiting.get(batchId);
+    if (waiting) return waiting;
+    const next = (this.refreshing.get(batchId) ?? Promise.resolve())
+      .then(() => {
+        // From here on the counts may miss a change, so later calls need a run of their own.
+        this.refreshWaiting.delete(batchId);
+        this.refreshing.set(batchId, next);
+        return this.doRefresh(batchId);
+      })
       .catch((err) => {
         this.deps.logger.error({ batchId, err: (err as Error).message }, 'Failed to refresh batch');
+      })
+      .finally(() => {
+        if (this.refreshing.get(batchId) === next) this.refreshing.delete(batchId);
       });
-    this.refreshChains.set(batchId, next);
-    void next.finally(() => {
-      if (this.refreshChains.get(batchId) === next) this.refreshChains.delete(batchId);
-    });
+    this.refreshWaiting.set(batchId, next);
     return next;
   }
 
@@ -557,6 +575,12 @@ export class EnrichmentService {
             $unset: { error: 1, nextAttemptAt: 1 },
           },
         );
+        if (finding.planDailyLimit) {
+          await this.keyService
+            .learnDailyLimit(key, finding.planDailyLimit)
+            .catch((err: Error) => logger.warn({ provider: job.provider, err: err.message }, 'Could not store the reported daily limit'));
+        }
+        await this.checkNetwork(claimed, key);
         return { kind: 'done' };
       } catch (err) {
         const e = err instanceof ProviderError ? err : new ProviderError('provider_error', `Unexpected error: ${(err as Error).message}`);
@@ -603,6 +627,67 @@ export class EnrichmentService {
       return { kind: 'done' };
     } finally {
       await this.refreshBatch(job.batchId);
+    }
+  }
+
+  /**
+   * When several more addresses of the same network are waiting in this batch, answer for them with
+   * one request where the provider allows it. Those that need more detail stay queued for their own
+   * lookup. Only ever a shortcut: whatever goes wrong here, the normal lookups still run.
+   */
+  private async checkNetwork(looked: Pick<EnrichmentResultDoc, 'batchId' | 'provider' | 'type' | 'value'>, key: PoolKey) {
+    const { registry, config, logger, queue } = this.deps;
+    const { batchId, provider, type } = looked;
+    const { adapter, http } = registry.get(provider);
+    const network = adapter.network?.of({ value: looked.value, type });
+    if (!adapter.network || !network) return;
+    try {
+      const waiting = await EnrichmentResult.find(
+        { batchId, provider, type, status: 'queued', value: { $regex: `^${network.prefix.replaceAll('.', '\\.')}` } },
+        { value: 1, attempts: 1 },
+      ).lean();
+      if (waiting.length < MIN_NETWORK_NEIGHBOURS) return;
+      if (!(await this.keyService.acquireNetworkCheck(key))) return;
+      if (!(await takeOnce(`network:${batchId}:${provider}:${network.cidr}`))) return;
+
+      const findingFor = await adapter.network.check(network, { apiKey: key.apiKey, http });
+      const now = new Date();
+      const answered = waiting.flatMap((r) => {
+        const finding = findingFor({ value: r.value, type });
+        return finding ? [{ r, finding }] : [];
+      });
+      if (!answered.length) return;
+      await EnrichmentResult.bulkWrite(
+        answered.map(({ r, finding }) => ({
+          updateOne: {
+            // Another worker may have started this one in the meantime; its own result wins.
+            filter: { _id: r._id, status: 'queued' },
+            update: {
+              $set: {
+                status: 'completed',
+                ...findingFields(finding),
+                lookedUpAt: now,
+                expiresAt: new Date(now.getTime() + config.enrichment.cacheTtlMs),
+                cacheStatus: 'miss',
+              },
+              $unset: { error: 1, nextAttemptAt: 1 },
+            },
+          },
+        })),
+        { ordered: false },
+      );
+      await queue.settle(answered.map(({ r }) => ({ resultId: String(r._id), batchId, provider, attempt: r.attempts + 1 })));
+      logger.debug({ provider, network: network.cidr, answered: answered.length }, 'Answered lookups with one network check');
+    } catch (err) {
+      const e = err instanceof ProviderError ? err : null;
+      logger.warn(
+        { provider, network: network.cidr, kind: e?.kind, err: (err as Error).message },
+        'Network check failed; using single lookups',
+      );
+      if (!e) return;
+      const quota = e.kind === 'rate_limited' ? (e.options.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS) : null;
+      const pauseMs = quota ?? (e.retryable ? DEFAULT_RATE_LIMIT_WAIT_MS : NETWORK_CHECK_RETRY_MS);
+      await this.keyService.pauseNetworkChecks(key, pauseMs).catch(() => {});
     }
   }
 

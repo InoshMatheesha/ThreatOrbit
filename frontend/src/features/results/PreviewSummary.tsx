@@ -50,8 +50,8 @@ export function PreviewSummary({ result, onEnrich }: Props) {
 
       {!limits.withinBatchLimit && (
         <ErrorBanner>
-          {stats.eligible.toLocaleString()} indicators to enrich is over the batch limit of {limits.maxBatchSize}. Remove {limits.overBy} or
-          split the input into several batches.
+          {stats.eligible.toLocaleString()} indicators to enrich is over the batch limit of {limits.maxBatchSize.toLocaleString()}. Remove{' '}
+          {limits.overBy.toLocaleString()} or split the input into several batches.
         </ErrorBanner>
       )}
 

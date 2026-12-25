@@ -63,7 +63,7 @@ describe('config', () => {
   it('defaults to loopback and the documented limits', () => {
     const config = loadConfig({});
     expect(config.host).toBe('127.0.0.1');
-    expect(config.limits).toMatchObject({ maxBatchSize: 500, maxUploadBytes: 2 * 1024 * 1024 });
+    expect(config.limits).toMatchObject({ maxBatchSize: 10_000, maxUploadBytes: 2 * 1024 * 1024 });
   });
 
   it('validates the bootstrap admin settings', () => {

@@ -9,7 +9,15 @@ import { decodeTextFile } from '../middleware/upload.js';
 import { Batch, EnrichmentResult, TERMINAL_BATCH_STATUSES, type BatchDoc, type EnrichmentResultDoc } from '../models/index.js';
 import { INDICATOR_TYPES, InputTooLargeError, InvalidCsvError, PARSE_MODES, parseIndicators } from '../parser/index.js';
 import type { EnrichmentService } from '../services/enrichmentService.js';
-import { buildItemViews, filterItems, providerProgress, RESULT_FIELDS, riskSummary, toListItem } from '../services/resultViews.js';
+import {
+  buildItemViews,
+  filterItems,
+  providerProgress,
+  RESULT_FIELDS,
+  riskSummary,
+  toListItem,
+  type ItemView,
+} from '../services/resultViews.js';
 
 const booleanish = z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]);
 
@@ -68,6 +76,17 @@ export async function loadBatchWithViews(service: EnrichmentService, id: string,
   // assessRisk, providerProgress) reads them as optional, so the narrower union only gets in the way.
   const results = (await EnrichmentResult.find({ batchId: batch._id }, RESULT_FIELDS[fields]).lean()) as EnrichmentResultDoc[];
   return { batch, results, views: buildItemViews(batch, results, service.rules) };
+}
+
+/** The same items with every field the results table shows, in the same order. */
+async function loadPage(service: EnrichmentService, batch: BatchDoc, page: ItemView[]): Promise<ItemView[]> {
+  const byIndex = new Map(batch.items.map((i) => [i.index, i]));
+  const items = page.map((v) => byIndex.get(v.index)!);
+  const results = (await EnrichmentResult.find(
+    { batchId: batch._id, itemIndex: { $in: items.map((i) => i.index) } },
+    RESULT_FIELDS.list,
+  ).lean()) as EnrichmentResultDoc[];
+  return buildItemViews({ ...batch, items }, results, service.rules);
 }
 
 function parseInput(req: Request, config: AppConfig) {
@@ -138,8 +157,11 @@ export function batchHandlers(config: AppConfig, service: EnrichmentService) {
 
   const results: RequestHandler = async (req, res) => {
     const query = resultsQuerySchema.parse(req.query);
-    const { batch, views } = await loadBatchWithViews(service, String(req.params.id), 'list');
-    const { total, items } = filterItems(views, query);
+    // Only the search box reads the text of every lookup. Otherwise pick the page from the few fields
+    // the risk rules need, then load that page's rows: a 10,000-indicator batch is polled while it runs.
+    const { batch, views } = await loadBatchWithViews(service, String(req.params.id), query.q ? 'list' : 'summary');
+    const { total, items: page } = filterItems(views, query);
+    const items = query.q ? page : await loadPage(service, batch, page);
     res.json({
       data: items.map(toListItem),
       meta: { total, page: query.page, pageSize: query.pageSize, summary: riskSummary(views), providers: batch.providers },

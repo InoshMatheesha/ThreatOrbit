@@ -46,6 +46,9 @@ export class DatabaseLookupQueue implements LookupQueue {
   /** Queued lookups of a cancelled batch are marked cancelled by the service, so nothing to remove. */
   async cancelBatch(_batchId: string) {}
 
+  /** Answered lookups are no longer `queued`, so they are never picked. */
+  async settle(_jobs: LookupJob[]) {}
+
   async close() {}
 
   async drain(budgetMs: number): Promise<DrainResult> {
@@ -89,7 +92,8 @@ export class DatabaseLookupQueue implements LookupQueue {
           provider,
           status: 'queued',
           ...(inFlight.size ? { _id: { $nin: [...inFlight] } } : {}),
-          $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: null }, { nextAttemptAt: { $lte: now } }],
+          // null also matches lookups without the field.
+          $or: [{ nextAttemptAt: null }, { nextAttemptAt: { $lte: now } }],
         },
         { _id: 1, batchId: 1, attempts: 1 },
       )

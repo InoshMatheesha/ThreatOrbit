@@ -57,7 +57,19 @@ await build({
 
 writeFileSync(
   path.join(fn, '.vc-config.json'),
-  JSON.stringify({ runtime: 'nodejs22.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false, maxDuration: 60 }, null, 2),
+  JSON.stringify(
+    {
+      runtime: 'nodejs22.x',
+      handler: 'index.mjs',
+      launcherType: 'Nodejs',
+      shouldAddHelpers: false,
+      maxDuration: 60,
+      // Buffered responses are capped at 4.5 MB; the JSON export of a large batch is bigger.
+      supportsResponseStreaming: true,
+    },
+    null,
+    2,
+  ),
 );
 
 const securityHeaders = {

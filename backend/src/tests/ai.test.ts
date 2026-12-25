@@ -235,10 +235,10 @@ describe('AI explanations', () => {
 
     // A saved copy costs nothing; an update only reads what is still missing.
     await agent.post(`${path}/explanation`).send({});
-    expect(steps).toEqual(['comments', 'files', 'premium']);
+    expect([...steps].sort()).toEqual(['comments', 'files', 'premium']); // read in parallel, so in any order
     limited = false;
     await agent.post(`${path}/explanation`).send({ refresh: true });
-    expect(steps).toEqual(['comments', 'files', 'premium', 'files']);
+    expect(steps.slice(3)).toEqual(['files']);
     expect(ai.requests[1]!.prompt).toContain('bot.elf: 40/60 engines malicious');
     const after = await agent.get(path);
     expect(after.body.data.results.virustotal.notRead).toBeUndefined();

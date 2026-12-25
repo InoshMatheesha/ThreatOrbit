@@ -66,6 +66,25 @@ export interface ProviderFinding {
   permalink?: string;
   /** When the provider last analysed the indicator (ISO). Used to recognise a finished reanalysis; not stored. */
   analysedAt?: string;
+  /** Requests per day the key's plan allows, when the provider says so in its response. Not stored with the result. */
+  planDailyLimit?: number;
+}
+
+/** A network one request can check as a whole, and the text every address in it starts with. */
+export interface NetworkRef {
+  cidr: string;
+  prefix: string;
+}
+
+/** Optional bulk check: one request that answers for every address of a network. */
+export interface NetworkCheck {
+  /** The network an indicator belongs to, or null when it cannot be checked this way. */
+  of(indicator: IndicatorRef): NetworkRef | null;
+  /**
+   * Check the whole network. The returned function gives the finding for one address, or null
+   * when the address needs its own lookup because there is more to say about it.
+   */
+  check(network: NetworkRef, ctx: LookupContext): Promise<(indicator: IndicatorRef) => ProviderFinding | null>;
 }
 
 /** Answer to a reanalysis request: accepted (check back later), or a final finding (e.g. the provider has no record). */
@@ -133,4 +152,6 @@ export interface ProviderAdapter {
    * indicator when someone asks for an explanation, never for a whole batch. One request per step.
    */
   investigation?(indicator: IndicatorRef): InvestigationStep[];
+  /** Optional: answer for many addresses of one network at once. Must have a quota separate from lookup(). */
+  network?: NetworkCheck;
 }

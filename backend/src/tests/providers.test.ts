@@ -24,6 +24,7 @@ function harness(adapter: ProviderAdapter, respond: (url: string, init: RequestI
   const http = createProviderHttp({ providerName: adapter.name, allowedHosts: adapter.allowedHosts, timeoutMs, fetchImpl });
   return {
     calls,
+    http,
     lookup: (value: string, type: Parameters<ProviderAdapter['lookup']>[0]['type']) =>
       adapter.lookup({ value, type }, { apiKey: 'k3y', http }),
   };
@@ -350,6 +351,35 @@ describe('AbuseIPDB adapter', () => {
         items: ['2026-12-20 · Port Scan: Port scan on 22, 23', '2026-12-20 · Port Scan, Brute-Force, SSH: Failed SSH login'],
       },
     ]);
+  });
+
+  it('reads the daily limit of the key plan from the response headers', async () => {
+    const body = { data: { abuseConfidenceScore: 0, totalReports: 0 } };
+    const paid = harness(abuseIpdb, () => jsonResponse(200, body, { 'x-ratelimit-limit': '10000' }));
+    expect((await paid.lookup('8.8.8.8', 'ipv4')).planDailyLimit).toBe(10_000);
+    const silent = harness(abuseIpdb, () => jsonResponse(200, body));
+    expect((await silent.lookup('8.8.8.8', 'ipv4')).planDailyLimit).toBeUndefined();
+  });
+
+  it('answers unreported addresses of a /24 with one request and leaves reported ones to their own check', async () => {
+    const { http, calls } = harness(abuseIpdb, () =>
+      jsonResponse(200, { data: { reportedAddress: [{ ipAddress: '1.2.3.4', numReports: 5, abuseConfidenceScore: 80 }] } }),
+    );
+    expect(abuseIpdb.network!.of({ value: '2001:db8::1', type: 'ipv6' })).toBeNull();
+    const network = abuseIpdb.network!.of({ value: '1.2.3.9', type: 'ipv4' })!;
+    expect(network).toEqual({ cidr: '1.2.3.0/24', prefix: '1.2.3.' });
+    const findingFor = await abuseIpdb.network!.check(network, { apiKey: 'k3y', http });
+    expect(calls.map((c) => c.url)).toEqual(['https://api.abuseipdb.com/api/v2/check-block?network=1.2.3.0%2F24&maxAgeInDays=90']);
+    expect(findingFor({ value: '1.2.3.4', type: 'ipv4' })).toBeNull();
+    expect(findingFor({ value: '1.2.3.9', type: 'ipv4' })).toMatchObject({ verdict: 'no_detections', abuseConfidence: 0 });
+  });
+
+  it('never reads an unexpected network response as "not reported"', async () => {
+    for (const data of [{}, { reportedAddress: 'none' }, { reportedAddress: [{ ip: '1.2.3.4' }] }]) {
+      const { http } = harness(abuseIpdb, () => jsonResponse(200, { data }));
+      const check = abuseIpdb.network!.check({ cidr: '1.2.3.0/24', prefix: '1.2.3.' }, { apiKey: 'k3y', http });
+      expect((await errorOf(check)).kind).toBe('provider_error');
+    }
   });
 
   it('treats no reports as no detections, and whitelisted as benign', async () => {

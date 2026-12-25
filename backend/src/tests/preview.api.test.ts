@@ -26,7 +26,7 @@ describe('POST /api/batches/preview', () => {
     expect(res.status).toBe(200);
     const { data } = res.body;
     expect(data.stats).toMatchObject({ total: 124, valid: 122, invalid: 2, duplicates: 1, unique: 121 });
-    expect(data.limits).toMatchObject({ maxBatchSize: 500, withinBatchLimit: true, overBy: 0 });
+    expect(data.limits).toMatchObject({ maxBatchSize: 10_000, withinBatchLimit: true, overBy: 0 });
     expect(data.source).toEqual({ kind: 'text' });
     expect(data.entries.filter((e: { status: string }) => e.status === 'invalid')).toHaveLength(2);
     expect(data.entries.find((e: { line: number }) => e.line === 122)).toMatchObject({ duplicate: true, duplicateOfLine: 121 });

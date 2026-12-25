@@ -5,12 +5,12 @@ import { keyHint, type SecretVault } from '../lib/crypto.js';
 import { ApiError } from '../lib/errors.js';
 import { ProviderKey, providerKeyContext, type ProviderKeyDoc } from '../models/ProviderKey.js';
 import { ProviderUsage } from '../models/ProviderUsage.js';
-import { ProviderPause } from '../models/Throttle.js';
+import { KeyPlan, ProviderPause } from '../models/Throttle.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ProviderLimits } from '../providers/types.js';
 import { audit } from './audit.js';
 import type { Principal } from './authService.js';
-import { keySubject, msUntilNextMinute, reserveMinuteSlot, reserveRequest, utcDay } from './providerUsage.js';
+import { keySubject, msUntilNextMinute, networkSubject, reserveMinuteSlot, reserveRequest, utcDay } from './providerUsage.js';
 
 /** How long a process trusts its view of the key pool before re-reading it (other instances may change it). */
 const POOL_TTL_MS = 15_000;
@@ -28,6 +28,8 @@ export interface PoolKey {
   apiKey: string;
   requestsPerMinute: number;
   dailyLimit: number | null;
+  /** An administrator set the daily limit, so the plan the provider reports does not replace it. */
+  dailyLimitFixed: boolean;
 }
 
 export type KeyGrant =
@@ -130,7 +132,27 @@ export class ProviderKeyService {
       apiKey: runtime.apiKey,
       requestsPerMinute: runtime.baseLimits.requestsPerMinute,
       dailyLimit: runtime.baseLimits.dailyLimit,
+      dailyLimitFixed: this.config.providers[provider].dailyLimit !== undefined,
     };
+  }
+
+  /** Daily limits the provider reported for keys without a limit of their own. */
+  private async plans(): Promise<Map<string, number>> {
+    return new Map((await KeyPlan.find().lean()).map((p) => [p.key, p.dailyLimit]));
+  }
+
+  /** The key with the limit of its real plan, once the provider has told us. */
+  private withPlan(key: PoolKey, plans: Map<string, number>): PoolKey {
+    const planned = key.dailyLimitFixed ? undefined : plans.get(keySubject(key.id));
+    return planned === undefined ? key : { ...key, dailyLimit: planned };
+  }
+
+  /** Remember the daily limit the provider reported, so a paid key is used in full without any setup. */
+  async learnDailyLimit(key: PoolKey, dailyLimit: number) {
+    if (key.dailyLimitFixed || key.dailyLimit === dailyLimit) return;
+    await KeyPlan.updateOne({ key: keySubject(key.id) }, { $set: { dailyLimit } }, { upsert: true });
+    this.invalidate(key.provider);
+    this.logger.info({ provider: key.provider, keyId: key.id, dailyLimit }, 'Daily limit taken from the provider');
   }
 
   /** Usable keys for a provider: active, not rejected, and decryptable. */
@@ -143,7 +165,9 @@ export class ProviderKeyService {
     if (env) keys.push(env);
 
     const defaults = this.defaults(provider);
+    let plans = new Map<string, number>();
     try {
+      plans = await this.plans();
       const docs = await ProviderKey.find({ provider, active: true, rejectedAt: null }).sort({ createdAt: 1 }).lean();
       for (const doc of docs) {
         const apiKey = this.reveal(doc);
@@ -160,14 +184,16 @@ export class ProviderKeyService {
           apiKey,
           requestsPerMinute: doc.requestsPerMinute ?? defaults.requestsPerMinute,
           dailyLimit: doc.dailyLimit ?? defaults.dailyLimit,
+          dailyLimitFixed: doc.dailyLimit !== null,
         });
       }
     } catch (err) {
       this.logger.warn({ provider, err: (err as Error).message }, 'Could not read stored API keys; using the environment key only');
     }
 
-    this.cache.set(provider, { at: Date.now(), keys });
-    return keys;
+    const planned = keys.map((k) => this.withPlan(k, plans));
+    this.cache.set(provider, { at: Date.now(), keys: planned });
+    return planned;
   }
 
   /** Number of usable keys and their combined limits (what the queue may run at). */
@@ -224,6 +250,24 @@ export class ProviderKeyService {
       : { kind: 'quota_exhausted', keys: keys.length };
   }
 
+  /**
+   * Reserve one network check (NetworkCheck) on a key. These have a daily quota of their own at the
+   * provider, so they only share the key's per-minute pace. False: not now, use normal lookups.
+   */
+  async acquireNetworkCheck(key: PoolKey): Promise<boolean> {
+    if (await ProviderPause.exists({ provider: networkSubject(key.id), pausedUntil: { $gt: new Date() } })) return false;
+    return reserveMinuteSlot(keySubject(key.id), key.requestsPerMinute);
+  }
+
+  /** Stop network checks on a key for a while; its normal lookups are not affected. */
+  async pauseNetworkChecks(key: PoolKey, ms: number) {
+    await ProviderPause.updateOne(
+      { provider: networkSubject(key.id) },
+      { $set: { pausedUntil: new Date(Date.now() + ms) } },
+      { upsert: true },
+    );
+  }
+
   /** Hold one key back (it hit its rate limit or quota) while the rest of the pool keeps working. */
   async pauseKey(key: PoolKey, ms: number) {
     await ProviderPause.updateOne({ provider: keySubject(key.id) }, { $max: { pausedUntil: new Date(Date.now() + ms) } }, { upsert: true });
@@ -250,7 +294,7 @@ export class ProviderKeyService {
     return new Map(docs.map((d) => [d.provider, d.count]));
   }
 
-  private toPublic(doc: ProviderKeyDoc, usage: Map<string, number>): PublicProviderKey {
+  private toPublic(doc: ProviderKeyDoc, usage: Map<string, number>, plans: Map<string, number>): PublicProviderKey {
     const defaults = this.defaults(doc.provider);
     let status: KeyStatus = 'ok';
     let statusMessage: string | null = null;
@@ -278,7 +322,7 @@ export class ProviderKeyService {
       dailyLimit: doc.dailyLimit ?? null,
       effectiveLimits: {
         requestsPerMinute: doc.requestsPerMinute ?? defaults.requestsPerMinute,
-        dailyLimit: doc.dailyLimit ?? defaults.dailyLimit,
+        dailyLimit: doc.dailyLimit ?? plans.get(keySubject(doc._id)) ?? defaults.dailyLimit,
       },
       usedToday: usage.get(keySubject(doc._id)) ?? 0,
       createdBy: doc.createdBy ?? null,
@@ -290,11 +334,12 @@ export class ProviderKeyService {
 
   /** Every key, including the read-only environment keys, without revealing any of them. */
   async list(): Promise<PublicProviderKey[]> {
-    const usage = await this.usageToday();
+    const [usage, plans] = await Promise.all([this.usageToday(), this.plans()]);
     const env: PublicProviderKey[] = this.registry
       .all()
       .map((r) => this.envKey(r.adapter.id))
       .filter((k): k is PoolKey => k !== null)
+      .map((k) => this.withPlan(k, plans))
       .map((k) => ({
         id: k.id,
         provider: k.provider,
@@ -317,7 +362,7 @@ export class ProviderKeyService {
     const docs = await ProviderKey.find({ provider: { $in: [...known] } })
       .sort({ provider: 1, createdAt: 1 })
       .lean();
-    return [...env, ...docs.map((d) => this.toPublic(d, usage))];
+    return [...env, ...docs.map((d) => this.toPublic(d, usage, plans))];
   }
 
   private async requireDoc(id: string) {
@@ -362,7 +407,7 @@ export class ProviderKeyService {
     });
     this.invalidate(input.provider);
     await audit(this.logger, 'provider_key.create', actor, undefined, { provider: input.provider, keyId: id, label: doc.label });
-    return this.toPublic(doc.toObject<ProviderKeyDoc>(), await this.usageToday());
+    return this.toPublic(doc.toObject<ProviderKeyDoc>(), await this.usageToday(), await this.plans());
   }
 
   async update(id: string, input: UpdateKeyInput, actor: Principal): Promise<PublicProviderKey> {
@@ -401,7 +446,7 @@ export class ProviderKeyService {
     }
     doc.updatedBy = { id: actor.id, name: actor.name };
     await doc.save();
-    if (input.apiKey !== undefined) await ProviderPause.deleteOne({ provider: keySubject(doc._id) });
+    if (input.apiKey !== undefined) await this.forget(doc._id);
     this.invalidate(doc.provider);
     await audit(this.logger, 'provider_key.update', actor, undefined, {
       provider: doc.provider,
@@ -409,13 +454,22 @@ export class ProviderKeyService {
       changed: changed.join(',') || 'none',
       active: doc.active,
     });
-    return this.toPublic(doc.toObject<ProviderKeyDoc>(), await this.usageToday());
+    return this.toPublic(doc.toObject<ProviderKeyDoc>(), await this.usageToday(), await this.plans());
+  }
+
+  /** Drop what was learned about a key that was replaced or deleted. */
+  private async forget(id: string) {
+    const subject = keySubject(id);
+    await Promise.all([
+      ProviderPause.deleteMany({ provider: { $in: [subject, networkSubject(id)] } }),
+      KeyPlan.deleteOne({ key: subject }),
+    ]);
   }
 
   async remove(id: string, actor: Principal) {
     const doc = await this.requireDoc(id);
     await ProviderKey.deleteOne({ _id: doc._id });
-    await ProviderPause.deleteOne({ provider: keySubject(doc._id) });
+    await this.forget(doc._id);
     this.invalidate(doc.provider);
     await audit(this.logger, 'provider_key.delete', actor, undefined, { provider: doc.provider, keyId: doc._id, label: doc.label });
   }
@@ -441,8 +495,10 @@ export class ProviderKeyService {
         apiKey,
         requestsPerMinute: doc.requestsPerMinute ?? defaults.requestsPerMinute,
         dailyLimit: doc.dailyLimit ?? defaults.dailyLimit,
+        dailyLimitFixed: doc.dailyLimit !== null,
       };
     }
+    key = this.withPlan(key, await this.plans());
 
     if (!(await reserveMinuteSlot(keySubject(key.id), key.requestsPerMinute))) {
       return {
@@ -460,6 +516,7 @@ export class ProviderKeyService {
     const started = Date.now();
     try {
       const finding = await runtime.adapter.lookup(runtime.adapter.probe, { apiKey: key.apiKey, http: runtime.http });
+      if (finding.planDailyLimit) await this.learnDailyLimit(key, finding.planDailyLimit);
       // A key that works again goes back into rotation.
       if (key.source === 'database') await ProviderKey.updateOne({ _id: key.id }, { $set: { rejectedAt: null, rejectedReason: null } });
       await ProviderPause.deleteOne({ provider: keySubject(key.id) });
