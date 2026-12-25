@@ -105,7 +105,7 @@ The public liveness probe. Signed-out callers get only `{ status, service }`; si
     "enrichment": {
       "database": { "connected": true, "mode": "external" },
       "queue": { "mode": "bullmq" },
-      "settings": { "maxBatchSize": 500, "retentionDays": 30, "cacheTtlHours": 24 }
+      "settings": { "maxBatchSize": 10000, "retentionDays": 30, "cacheTtlHours": 24 }
     }
   }
 }
@@ -159,6 +159,7 @@ How the batch is built:
 - **Re-parsing:** the server parses the input again itself and never trusts the client.
 - **Exclusions:** private and internal indicators are recorded but not looked up.
 - **Cache:** fresh cached results are copied instead of calling providers again (except VirusTotal when `includeReanalysis` is set).
+- **Network checks:** when at least three more IPv4 addresses of a /24 are waiting, one AbuseIPDB `check-block` request answers for every address in it without reports. Their result carries `metrics.checkedWith`. Reported addresses are looked up one by one for full detail.
 - **Reanalysis:** with `includeReanalysis`, each VirusTotal lookup first requests a rescan (`POST .../analyse`), then checks the report every `REANALYSIS_POLL_MS` until the analysis date is newer than the request, for at most `REANALYSIS_MAX_WAIT_MS`. If the rescan has not finished by then, the latest analysis is returned. Indicators VirusTotal does not know are reported as not found and never submitted. The outcome is in the result's `metrics.reanalysis`, and the batch carries `includeReanalysis: true`. Each step is one request, so this costs about 2 to 3 VirusTotal requests per indicator.
 
 Returns `201` with the batch (see the next endpoint).
@@ -329,7 +330,7 @@ Keys are encrypted with AES-256-GCM before they are stored, using `ENCRYPTION_KE
 
 - `source` is `database` (added here) or `environment` (id `env:<provider>`, from `<PROVIDER>_API_KEY`).
 - `status`: `ok` (in rotation), `inactive` (paused by an administrator), `rejected` (the provider refused it; `statusMessage` says why) or `unreadable` (cannot be decrypted with the current `ENCRYPTION_KEY`).
-- `requestsPerMinute` and `dailyLimit` are the stored overrides; `null` means the provider's free-tier default, shown in `effectiveLimits`.
+- `requestsPerMinute` and `dailyLimit` are the stored overrides; `null` means the provider's free-tier default, shown in `effectiveLimits`. For AbuseIPDB, a `null` daily limit follows the plan: it is read from the provider's responses, so a paid key is used in full after its first lookup or test.
 
 ### `POST /api/settings/provider-keys`
 

@@ -7,6 +7,9 @@ const POLL_MS = 5000;
 /** Pause between queue ticks in serverless mode (each tick itself runs for several seconds). */
 const TICK_GAP_MS = 1500;
 
+/** Each refresh re-reads every lookup on the server, so a batch of thousands refreshes less often (at most 15 s apart). */
+const refreshEvery = (lookups: number) => Math.min(15_000, Math.max(REFRESH_MS, lookups * 1.5));
+
 /**
  * Loads a batch and follows it until it is terminal. `version` increments whenever
  * results may have changed, so tables can refetch.
@@ -20,6 +23,7 @@ export function useBatchLive(id: string) {
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const pending = useRef<number | null>(null);
+  const interval = refreshEvery(batch?.counters.total ?? 0);
 
   const reload = useCallback(async () => {
     try {
@@ -36,8 +40,8 @@ export function useBatchLive(id: string) {
     pending.current = window.setTimeout(() => {
       pending.current = null;
       void reload();
-    }, REFRESH_MS);
-  }, [reload]);
+    }, interval);
+  }, [reload, interval]);
 
   useEffect(() => {
     void reload();
@@ -61,10 +65,11 @@ export function useBatchLive(id: string) {
         source?.close();
         setError('This batch was deleted');
       });
-      poll = window.setInterval(() => void reload(), POLL_MS);
+      poll = window.setInterval(() => void reload(), Math.max(POLL_MS, interval));
     };
 
     const driveQueue = async () => {
+      let refreshedAt = Date.now();
       while (!stopped) {
         try {
           const result = await api.tickQueue();
@@ -72,7 +77,10 @@ export function useBatchLive(id: string) {
             if (!stopped) followWithEvents();
             return;
           }
-          await reload();
+          if (result.pending === 0 || Date.now() - refreshedAt >= interval) {
+            await reload();
+            refreshedAt = Date.now();
+          }
         } catch {
           // Transient (e.g. cold start); keep going.
         }

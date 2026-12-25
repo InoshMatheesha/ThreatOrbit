@@ -32,7 +32,7 @@ const envSchema = z.object({
   ADMIN_PASSWORD: z.string().optional(),
   ADMIN_NAME: z.string().max(80).default('Administrator'),
 
-  MAX_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+  MAX_BATCH_SIZE: z.coerce.number().int().positive().default(10_000),
   MAX_INPUT_LINES: z.coerce.number().int().positive().default(20_000),
   MAX_UPLOAD_BYTES: z.coerce
     .number()

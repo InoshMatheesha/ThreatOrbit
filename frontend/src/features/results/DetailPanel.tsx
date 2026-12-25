@@ -68,6 +68,7 @@ const METRIC_LABELS: Record<string, string> = {
   httpStatus: 'HTTP status',
   title: 'Page title',
   totalReports: 'Reports (90 d)',
+  checkedWith: 'Checked with',
   distinctReporters: 'Distinct reporters',
   lastReported: 'Last reported',
   usageType: 'Usage type',

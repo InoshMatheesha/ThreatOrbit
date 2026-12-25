@@ -11,6 +11,16 @@ export function keySubject(keyId: string): string {
   return `key:${keyId}`;
 }
 
+/** Pause subject for a key's network checks, which have their own quota at the provider. */
+export function networkSubject(keyId: string): string {
+  return `${keySubject(keyId)}:network`;
+}
+
+/** Take something once, across all instances, for the next day. False when it was already taken. */
+export function takeOnce(subject: string): Promise<boolean> {
+  return incrementBelow(ProviderWindow, { provider: subject, minute: 0 }, 1, { expiresAt: new Date(Date.now() + 86_400_000) });
+}
+
 /**
  * Atomically take one request slot in the subject's current one-minute window
  * (shared through the database, so every process and function instance agrees).

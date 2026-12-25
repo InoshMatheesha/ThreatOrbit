@@ -102,6 +102,26 @@ describe('in-memory development queue', () => {
     expect(seen).toEqual(['r1']);
     await q.close();
   });
+
+  it('drops settled jobs without using a rate-limit slot for them', async () => {
+    const q = new MemoryLookupQueue();
+    const seen: string[] = [];
+    await q.start(
+      async (j): Promise<ProcessOutcome> => {
+        seen.push(j.resultId);
+        if (j.resultId === 'r1') {
+          await new Promise((r) => setTimeout(r, 10)); // the other jobs are waiting by now
+          await q.settle([job(2), job(3)]);
+        }
+        return { kind: 'done' };
+      },
+      limits({ requestsPerMinute: 2, concurrency: 1 }),
+    );
+    await q.enqueue([job(1), job(2), job(3), job(4)]);
+    await q.idle(); // would time out if r2 or r3 had taken the second slot
+    expect(seen).toEqual(['r1', 'r4']);
+    await q.close();
+  });
 });
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
@@ -126,6 +146,11 @@ describe.skipIf(!hasRedis)('BullMQ queue (Redis)', () => {
       await q.cancelBatch('cancel-me');
       await new Promise((r) => setTimeout(r, 800));
       expect(seen).not.toContain('r9#1');
+
+      await q.enqueue([job(20), job(21)], 500);
+      await q.settle([job(20), job(99)]); // unknown jobs are ignored
+      await waitFor(() => seen.includes('r21#1'), 10_000);
+      expect(seen).not.toContain('r20#1');
     } finally {
       await q.obliterate();
       await q.close();

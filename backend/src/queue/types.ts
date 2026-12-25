@@ -26,6 +26,8 @@ export interface LookupQueue {
   updateLimits(limits: Map<ProviderId, ProviderLimits>): void;
   /** Drop waiting/delayed jobs for a batch. The processor also re-checks batch state. */
   cancelBatch(batchId: string): Promise<void>;
+  /** Drop waiting jobs whose lookups were answered another way, so they do not use up rate-limit slots. */
+  settle(jobs: LookupJob[]): Promise<void>;
   close(): Promise<void>;
   /** Database queue only: process due lookups for up to `budgetMs`, then return. */
   drain?(budgetMs: number): Promise<DrainResult>;

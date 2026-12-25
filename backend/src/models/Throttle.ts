@@ -44,6 +44,24 @@ pauseSchema.index({ provider: 1 }, { unique: true });
 
 export const ProviderPause = model<ProviderPauseDoc>('ProviderPause', pauseSchema);
 
+/** Daily requests an API key's plan allows, as last stated by the provider itself. */
+export interface KeyPlanDoc {
+  /** The key's usage subject (see keySubject). */
+  key: string;
+  dailyLimit: number;
+}
+
+const planSchema = new Schema<KeyPlanDoc>(
+  {
+    key: { type: String, required: true },
+    dailyLimit: { type: Number, required: true },
+  },
+  { versionKey: false },
+);
+planSchema.index({ key: 1 }, { unique: true });
+
+export const KeyPlan = model<KeyPlanDoc>('KeyPlan', planSchema);
+
 /** Run-at-most-every-N lock for periodic jobs (e.g. retention purge). */
 export interface SystemLockDoc {
   key: string;

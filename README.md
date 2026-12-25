@@ -53,6 +53,8 @@ Supported providers: **VirusTotal**, **AbuseIPDB**, **AlienVault OTX** and **URL
 ### Enrichment
 
 - Choose which sources to ask for each batch: all of them, or any selection such as only VirusTotal or only AbuseIPDB.
+- Up to 10,000 indicators per batch (`MAX_BATCH_SIZE`).
+- Several IPs of the same /24 are checked together: one AbuseIPDB network check clears every unreported address at once, on a separate daily quota. Reported addresses still get their own full lookup.
 - Read-only lookups. Nothing is uploaded or submitted for analysis.
 - Each provider has its own rate limit, concurrency, timeout, exponential back-off, `Retry-After` handling and a persistent daily quota guard.
 - Fresh results are cached (24 hours by default) and reused across batches.
@@ -223,6 +225,7 @@ All settings are environment variables. [`backend/.env.example`](backend/.env.ex
 | `ALLOWED_ORIGINS` | Additional origins allowed to make state-changing requests |
 | `SESSION_TTL_HOURS` | Session lifetime (default 12 hours) |
 | `RETENTION_DAYS`, `AUDIT_RETENTION_DAYS` | Data retention (defaults 30 and 180 days) |
+| `MAX_BATCH_SIZE` | Most indicators one batch may send to providers (default 10,000) |
 | `<PROVIDER>_REQUESTS_PER_MINUTE`, `<PROVIDER>_DAILY_LIMIT` | Raise for paid provider plans |
 | `PROVIDERS_DISABLED` | Comma-separated providers to disable, for example `otx,urlhaus` |
 | `ANTHROPIC_API_KEY` | Optional fallback for Claude. A key saved on the Sources page (Gemini or Claude) takes priority |
@@ -234,7 +237,7 @@ All settings are environment variables. [`backend/.env.example`](backend/.env.ex
 | Provider | Indicator types | Default limits (free tier) | API key |
 |---|---|---|---|
 | VirusTotal | IPv4, IPv6, domain, URL, MD5, SHA-1, SHA-256 | 4 per minute, 500 per day | [virustotal.com](https://www.virustotal.com/gui/my-apikey) |
-| AbuseIPDB | IPv4, IPv6 | 30 per minute, 1,000 per day | [abuseipdb.com](https://www.abuseipdb.com/account/api) |
+| AbuseIPDB | IPv4, IPv6 | 300 per minute, 1,000 per day (a paid plan's daily limit is detected automatically) | [abuseipdb.com](https://www.abuseipdb.com/account/api) |
 | AlienVault OTX | IPv4, IPv6, domain, URL, MD5, SHA-1, SHA-256 | 30 per minute | [otx.alienvault.com](https://otx.alienvault.com/api) |
 | URLhaus | URL, domain, IPv4, MD5, SHA-256 | 30 per minute | [auth.abuse.ch](https://auth.abuse.ch/) |
 

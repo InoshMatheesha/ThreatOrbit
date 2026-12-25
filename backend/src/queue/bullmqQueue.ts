@@ -7,6 +7,8 @@ import type { LookupJob, LookupProcessor, LookupQueue } from './types.js';
 
 const DEFAULT_PREFIX = 'tih';
 
+const jobId = (job: LookupJob) => `${job.resultId}-${job.attempt}`;
+
 /**
  * Production queue: one BullMQ queue + worker per provider, so each provider has
  * an independent rate limiter (limiter.max per minute) and concurrency. Jobs
@@ -77,7 +79,7 @@ export class BullMqLookupQueue implements LookupQueue {
         list.map((data) => ({
           name: 'lookup',
           data,
-          opts: { jobId: `${data.resultId}-${data.attempt}`, delay: delayMs, removeOnComplete: true, removeOnFail: 1000 },
+          opts: { jobId: jobId(data), delay: delayMs, removeOnComplete: true, removeOnFail: 1000 },
         })),
       );
     }
@@ -88,6 +90,18 @@ export class BullMqLookupQueue implements LookupQueue {
       const jobs = await queue.getJobs(['waiting', 'delayed', 'prioritized']);
       await Promise.all(jobs.filter((j) => j?.data?.batchId === batchId).map((j) => j.remove().catch(() => {})));
     }
+  }
+
+  async settle(jobs: LookupJob[]) {
+    // A job that is already running cannot be removed; it finds its lookup answered and stops.
+    await Promise.all(
+      jobs.map((j) =>
+        this.queues
+          .get(j.provider)
+          ?.remove(jobId(j))
+          .catch(() => 0),
+      ),
+    );
   }
 
   /** Remove every queue and its jobs (tests and "delete all history"). */
